@@ -157,6 +157,45 @@ async function run() {
     const inbox = (await call("swarm_read_messages", { board_id: board.id, agent_name: "frontend-1" })).data.messages;
     assert.ok(inbox.some((m) => m.content === "API ready"));
 
+    // 3. Web UI login, HTML checks, and PATCH/PUT /api/tasks/:id
+    const loginPage = await (await fetch(`${base}/login`)).text();
+    assert.ok(loginPage.includes("--bg-app: #090b10"), "Login page missing design tokens");
+
+    const loginRes = await fetch(`${base}/login`, {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      redirect: "manual",
+      body: new URLSearchParams({ password }),
+    });
+    assert.equal(loginRes.status, 302);
+    const cookie = (loginRes.headers.get("set-cookie") || "").split(";")[0];
+    assert.ok(cookie.startsWith("swarm_sid="), "Missing swarm_sid cookie");
+
+    const appHtml = await (await fetch(`${base}/`, { headers: { Cookie: cookie } })).text();
+    assert.ok(appHtml.includes("--bg-app: #090b10"), "App UI missing design tokens");
+    assert.ok(appHtml.includes("id=\"drawer\""), "App UI missing Detail Drawer");
+    assert.ok(appHtml.includes("renderMarkdown"), "App UI missing Markdown renderer");
+
+    const patchRes = await fetch(`${base}/api/tasks/${encodeURIComponent(t2.id)}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json", Cookie: cookie },
+      body: JSON.stringify({ status: "review", notes: "**Ready** for QA" }),
+    });
+    assert.equal(patchRes.status, 200);
+    const patched = await patchRes.json();
+    assert.equal(patched.ok, true);
+    assert.equal(patched.task.status, "review");
+    assert.equal(patched.task.notes, "**Ready** for QA");
+
+    const putRes = await fetch(`${base}/api/tasks/${encodeURIComponent(t2.id)}`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json", Cookie: cookie },
+      body: JSON.stringify({ status: "done" }),
+    });
+    assert.equal(putRes.status, 200);
+    const putData = await putRes.json();
+    assert.equal(putData.task.status, "done");
+
     console.log("ALL SWARM BOARD TESTS PASSED!");
   } finally {
     proc.kill("SIGTERM");

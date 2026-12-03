@@ -75,7 +75,7 @@ function sendJson(res, status, data, extra = {}) {
 
 function setCors(res) {
   res.setHeader("Access-Control-Allow-Origin", "*");
-  res.setHeader("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS");
+  res.setHeader("Access-Control-Allow-Methods", "GET, POST, PATCH, PUT, DELETE, OPTIONS");
   res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization, Accept, Mcp-Session-Id, MCP-Protocol-Version");
   res.setHeader("Access-Control-Expose-Headers", "Mcp-Session-Id, WWW-Authenticate");
 }
@@ -269,6 +269,48 @@ const server = http.createServer(async (req, res) => {
           emailSent = true;
         }
         sendJson(res, 201, { ok: true, task, email_sent: emailSent });
+        return;
+      }
+      const mTask = pathname.match(/^\/api\/tasks\/([^/]+)$/);
+      if (mTask && (req.method === "PATCH" || req.method === "PUT")) {
+        const taskId = decodeURIComponent(mTask[1]);
+        const body = JSON.parse(await readBody(req));
+        const task = store.updateTask({
+          task_id: taskId,
+          status: body.status,
+          notes: body.notes,
+          artifacts: body.artifacts,
+          assignee: body.assignee,
+          agent_name: body.agent_name || "@human",
+        });
+        sendJson(res, 200, { ok: true, task });
+        return;
+      }
+      const mTaskDispatch = pathname.match(/^\/api\/tasks\/([^/]+)\/dispatch$/);
+      if (mTaskDispatch && req.method === "POST") {
+        const taskId = decodeURIComponent(mTaskDispatch[1]);
+        const task = store.getTask(taskId);
+        const subject = `[SWARM-TASK] ${task.board_id} ${task.id} ${task.title}`;
+        const text = [
+          `Swarm Board Dispatch`,
+          `Board ID: ${task.board_id}`,
+          `Task ID: ${task.id}`,
+          `Role: ${task.role}`,
+          `Title: ${task.title}`,
+          `Board URL: ${PUBLIC_URL}`,
+          ``,
+          `Instructions:`,
+          task.description || task.title,
+        ].join("\n");
+        await sendTriggerEmail({ subject, text });
+        store.sendMessage({
+          board_id: task.board_id,
+          from: "@human",
+          to: "@all",
+          task_id: task.id,
+          content: `重新派发任务 [${task.id}] ${task.title}（已发送触发邮件）`,
+        });
+        sendJson(res, 200, { ok: true, task, email_sent: true });
         return;
       }
     } catch (err) {

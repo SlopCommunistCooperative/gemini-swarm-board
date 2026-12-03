@@ -508,46 +508,172 @@ export class OAuthProvider {
       : "";
 
     return `<!doctype html>
-<html lang="en">
+<html lang="zh-CN">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Authorize Host REPL MCP</title>
+<title>Authorize · Swarm Board MCP</title>
 <style>
-  body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; background: #0f172a; color: #e2e8f0; display: flex; align-items: center; justify-content: center; min-height: 100vh; margin: 0; padding: 16px; }
-  .card { background: #1e293b; border: 1px solid #334155; border-radius: 12px; padding: 24px; max-width: 440px; width: 100%; box-shadow: 0 12px 32px rgba(0,0,0,.4); }
-  h1 { margin: 0 0 8px; font-size: 20px; }
-  .warn { background: rgba(239,68,68,.15); border: 1px solid rgba(239,68,68,.4); color: #fca5a5; padding: 12px; border-radius: 8px; font-size: 13px; margin: 14px 0; }
-  .meta { font-size: 13px; color: #94a3b8; margin: 12px 0; word-break: break-all; }
-  .meta strong { color: #f8fafc; }
-  label { display: block; font-size: 13px; margin: 14px 0 6px; }
-  input[type=password] { width: 100%; box-sizing: border-box; padding: 10px 12px; border-radius: 8px; border: 1px solid #475569; background: #0f172a; color: #f8fafc; font-size: 14px; }
-  .err { color: #fca5a5; font-size: 13px; margin-top: 10px; }
+  :root {
+    --bg-app: #090b10;
+    --bg-surface: #11141d;
+    --bg-elevated: #171b26;
+    --border-subtle: rgba(255, 255, 255, 0.08);
+    --border-focus: #6366f1;
+    --accent: #6366f1;
+    --text-primary: #f3f4f6;
+    --text-secondary: #9ca3af;
+    --text-muted: #6b7280;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    min-height: 100vh;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 20px;
+    font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif;
+    color: var(--text-primary);
+    background:
+      radial-gradient(640px 360px at 50% 0%, rgba(99, 102, 241, 0.14), transparent 70%),
+      radial-gradient(480px 320px at 80% 100%, rgba(16, 185, 129, 0.06), transparent 70%),
+      var(--bg-app);
+  }
+  .card {
+    width: 100%;
+    max-width: 440px;
+    background: rgba(17, 20, 29, 0.82);
+    backdrop-filter: blur(20px);
+    -webkit-backdrop-filter: blur(20px);
+    border: 1px solid var(--border-subtle);
+    border-radius: 16px;
+    padding: 28px;
+    box-shadow: 0 24px 64px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.05);
+  }
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin-bottom: 16px;
+  }
+  .brand-mark {
+    width: 34px;
+    height: 34px;
+    border-radius: 10px;
+    background: linear-gradient(135deg, rgba(99, 102, 241, 0.28), rgba(99, 102, 241, 0.08));
+    border: 1px solid rgba(99, 102, 241, 0.4);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 16px;
+  }
+  .brand-title { font-size: 15px; font-weight: 600; letter-spacing: -0.01em; color: var(--text-primary); }
+  .brand-sub { font-size: 12px; color: var(--text-muted); }
+  h1 { margin: 0 0 6px; font-size: 18px; font-weight: 600; letter-spacing: -0.02em; }
+  .lead { margin: 0 0 18px; font-size: 13px; color: var(--text-secondary); line-height: 1.5; }
+  .meta {
+    background: var(--bg-elevated);
+    border: 1px solid var(--border-subtle);
+    border-radius: 10px;
+    padding: 12px 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    margin-bottom: 16px;
+  }
+  .meta-row { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; font-size: 12px; }
+  .meta-key { color: var(--text-muted); flex-shrink: 0; }
+  .meta-val { color: var(--text-primary); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; text-align: right; word-break: break-all; }
+  .warn {
+    background: rgba(245, 158, 11, 0.08);
+    border: 1px solid rgba(245, 158, 11, 0.25);
+    color: #fcd34d;
+    padding: 11px 13px;
+    border-radius: 10px;
+    font-size: 12px;
+    line-height: 1.55;
+    margin-bottom: 16px;
+  }
+  .warn strong { color: #fde68a; }
+  label { display: block; font-size: 12px; font-weight: 500; color: var(--text-secondary); margin: 0 0 6px; }
+  input[type=password] {
+    width: 100%;
+    padding: 10px 12px;
+    border-radius: 10px;
+    border: 1px solid var(--border-subtle);
+    background: var(--bg-app);
+    color: var(--text-primary);
+    font-size: 14px;
+    outline: none;
+    transition: border-color .15s, box-shadow .15s;
+  }
+  input[type=password]:focus {
+    border-color: var(--border-focus);
+    box-shadow: 0 0 0 3px rgba(99, 102, 241, 0.2);
+  }
+  .err {
+    margin-top: 10px;
+    padding: 9px 12px;
+    border-radius: 8px;
+    background: rgba(239, 68, 68, 0.12);
+    border: 1px solid rgba(239, 68, 68, 0.3);
+    color: #fca5a5;
+    font-size: 12px;
+  }
   .actions { display: flex; gap: 10px; margin-top: 18px; }
-  button { flex: 1; padding: 10px 14px; border-radius: 8px; border: 0; font-size: 14px; font-weight: 600; cursor: pointer; }
-  .approve { background: #2563eb; color: #fff; }
-  .deny { background: #334155; color: #e2e8f0; }
+  button {
+    flex: 1;
+    padding: 10px 14px;
+    border-radius: 10px;
+    border: 1px solid transparent;
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: background .15s, border-color .15s, transform .05s;
+  }
+  button:active { transform: translateY(1px); }
+  .approve {
+    background: var(--accent);
+    color: #fff;
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.3), inset 0 1px 0 rgba(255, 255, 255, 0.15);
+  }
+  .approve:hover { background: #5558e6; }
+  .deny {
+    background: var(--bg-elevated);
+    border-color: var(--border-subtle);
+    color: var(--text-secondary);
+  }
+  .deny:hover { color: var(--text-primary); border-color: rgba(255, 255, 255, 0.16); }
 </style>
 </head>
 <body>
   <div class="card">
-    <h1>Authorize MCP Access</h1>
+    <div class="brand">
+      <div class="brand-mark">🐝</div>
+      <div>
+        <div class="brand-title">Swarm Board</div>
+        <div class="brand-sub">OAuth 2.1 MCP Authorization</div>
+      </div>
+    </div>
+    <h1>授权 MCP 客户端访问</h1>
+    <p class="lead">确认后将允许该客户端连接共享任务看板、读写消息总线并派发 Gemini Task。</p>
     <div class="meta">
-      <div><strong>Client:</strong> ${escapeHtml(clientName)}</div>
-      <div><strong>Redirect URI:</strong> ${escapeHtml(redirectUri)}</div>
-      <div><strong>Scope:</strong> ${escapeHtml(scope)}</div>
+      <div class="meta-row"><span class="meta-key">Client</span><span class="meta-val">${escapeHtml(clientName)}</span></div>
+      <div class="meta-row"><span class="meta-key">Redirect URI</span><span class="meta-val">${escapeHtml(redirectUri)}</span></div>
+      <div class="meta-row"><span class="meta-key">Scope</span><span class="meta-val">${escapeHtml(scope)}</span></div>
     </div>
     <div class="warn">
-      <strong>High-privilege access:</strong> Approving grants this client unsandboxed host shell execution and Node.js REPL access on this machine.
+      <strong>权限提示：</strong>批准后客户端可读写本实例上的所有看板任务、消息记录，并触发邮件派发新的 Gemini Task 会话。
     </div>
     ${errorHtml}
     <form method="POST" action="/oauth/authorize">
       ${hiddenFields}
-      <label for="password">Approval Password</label>
-      <input id="password" name="password" type="password" autocomplete="current-password" required autofocus>
+      <label for="password">审批密码</label>
+      <input id="password" name="password" type="password" autocomplete="current-password" placeholder="输入 OAuth 审批密码" required autofocus>
       <div class="actions">
-        <button class="deny" type="submit" name="decision" value="deny" formnovalidate>Deny</button>
-        <button class="approve" type="submit" name="decision" value="approve">Approve</button>
+        <button class="deny" type="submit" name="decision" value="deny" formnovalidate>拒绝</button>
+        <button class="approve" type="submit" name="decision" value="approve">批准授权</button>
       </div>
     </form>
   </div>
