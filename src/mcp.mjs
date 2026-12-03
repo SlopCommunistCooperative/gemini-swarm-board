@@ -135,7 +135,7 @@ TOOLS.push(
   {
     name: "swarm_dispatch_task",
     description:
-      "Dispatch a task as an independent top-level Gemini Task session (visible in the user's chat list) by sending a [SWARM-TASK] trigger email. Pass an existing task_id OR pass board_id + title + description to create and dispatch in one step.",
+      "Send a [SWARM-TASK] trigger email to wake up the bound Gemini email-triggered dispatcher conversation for an existing task_id or a newly created task (note: wakes the bound scheduled conversation asynchronously; does not create a separate top-level chat in the sidebar).",
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
     inputSchema: {
       type: "object",
