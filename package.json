@@ -1,0 +1,23 @@
+{
+  "name": "gemini-swarm-board",
+  "version": "1.0.0",
+  "description": "Zero-dependency shared Kanban board, inter-agent message bus, OAuth 2.1 MCP server, and email-triggered Gemini Task dispatcher for multi-agent swarms.",
+  "type": "module",
+  "license": "MIT",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "start": "node src/server.mjs",
+    "test": "node test/self-test.mjs"
+  },
+  "keywords": [
+    "gemini",
+    "mcp",
+    "swarm",
+    "multi-agent",
+    "kanban",
+    "oauth2",
+    "nodejs"
+  ]
+}
