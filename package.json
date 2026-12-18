@@ -1,15 +1,26 @@
 {
   "name": "gemini-swarm-board",
   "version": "1.0.0",
-  "description": "Zero-dependency shared Kanban board, inter-agent message bus, OAuth 2.1 MCP server, and email-triggered Gemini Task dispatcher for multi-agent swarms.",
+  "description": "Shared Kanban board, inter-agent message bus, OAuth 2.1 Streamable HTTP MCP server, and email-triggered Gemini Task dispatcher for multi-agent swarms.",
   "type": "module",
   "license": "MIT",
   "engines": {
-    "node": ">=22"
+    "node": ">=22.12.0"
+  },
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "bin": {
+    "gemini-swarm-board": "./dist/cli.js"
   },
   "scripts": {
-    "start": "node src/server.mjs",
-    "test": "node test/self-test.mjs"
+    "dev": "tsx src/cli.ts",
+    "build": "tsc -p tsconfig.json",
+    "start": "node dist/cli.js",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "typecheck": "tsc --noEmit",
+    "lint": "biome check .",
+    "lint:fix": "biome check --write ."
   },
   "keywords": [
     "gemini",
@@ -18,6 +29,14 @@
     "multi-agent",
     "kanban",
     "oauth2",
-    "nodejs"
-  ]
+    "nodejs",
+    "typescript"
+  ],
+  "devDependencies": {
+    "@biomejs/biome": "^2.0.0",
+    "@types/node": "^22.0.0",
+    "tsx": "^4.19.0",
+    "typescript": "^5.8.0",
+    "vitest": "^3.1.0"
+  }
 }
