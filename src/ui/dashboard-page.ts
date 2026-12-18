@@ -1,4 +1,5 @@
 import type { BoardSnapshot, BoardSummary, SwarmAgent, SwarmMessage, SwarmTask } from "../types.js";
+import { type AgentBeeStatus, renderSsrBeeLedge, resolveAgentBeeStatuses } from "./bee-state.js";
 import { DASHBOARD_CLIENT } from "./dashboard-client.js";
 import { stringsFor, type Translate, translator } from "./i18n.js";
 import {
@@ -9,7 +10,7 @@ import {
   renderThemeSwitchForm,
 } from "./layout.js";
 import { plainSummary, renderMarkdown } from "./markdown.js";
-import { MAGPIE_SVG, PLAY_CLIENT, PLAY_TEMPLATES } from "./play-client.js";
+import { PLAY_CLIENT, PLAY_TEMPLATES } from "./play-client.js";
 import { PLAY_CSS } from "./play-styles.js";
 import type { PagePrefs } from "./prefs.js";
 import { DASHBOARD_CSS } from "./styles.js";
@@ -151,6 +152,66 @@ function renderSsrMessages(messages: SwarmMessage[], t: Translate): string {
     .join("");
 }
 
+function normalizeRecipientHandle(name: string): string {
+  const trimmed = name.trim();
+  if (!trimmed) {
+    return "";
+  }
+  return trimmed.startsWith("@") ? trimmed : `@${trimmed}`;
+}
+
+function formatBeeStatusText(status: AgentBeeStatus, t: Translate): string {
+  if (status.state === "blocked" && status.taskId) {
+    return t("bee_blocked", { id: status.taskId });
+  }
+  if (status.state === "working" && status.taskId) {
+    return t("bee_working", { id: status.taskId });
+  }
+  if (status.state === "review" && status.taskId) {
+    return t("bee_reviewing", { id: status.taskId });
+  }
+  return t("bee_resting");
+}
+
+function renderSsrRecipientOptions(agents: SwarmAgent[], tasks: SwarmTask[], t: Translate): string {
+  const options: Array<{ value: string; role: string; status: string; blocked: boolean }> = [
+    {
+      value: "@all",
+      role: t("combo_all_role"),
+      status: t("combo_all_status"),
+      blocked: false,
+    },
+    {
+      value: "@human",
+      role: t("combo_human_role"),
+      status: t("combo_human_status"),
+      blocked: false,
+    },
+  ];
+  const seen = new Set<string>(["@all", "@human"]);
+  for (const status of resolveAgentBeeStatuses(agents, tasks)) {
+    const handle = normalizeRecipientHandle(status.agentName);
+    const key = handle.toLowerCase();
+    if (!handle || seen.has(key)) {
+      continue;
+    }
+    seen.add(key);
+    options.push({
+      value: handle,
+      role: status.role,
+      status: formatBeeStatusText(status, t),
+      blocked: status.state === "blocked",
+    });
+  }
+  return options
+    .map((opt, idx) => {
+      const selected = opt.value === "@all" ? "true" : "false";
+      const statusClass = opt.blocked ? "combo-opt-status blocked" : "combo-opt-status";
+      return `<div id="msgToOpt-${idx}" class="combo-option" role="option" data-combo-index="${idx}" data-combo-value="${escapeHtml(opt.value)}" aria-selected="${selected}"><div class="combo-opt-top"><span class="combo-opt-name">${escapeHtml(opt.value)}</span><span class="combo-opt-role">${escapeHtml(opt.role)}</span></div><div class="${statusClass}">${escapeHtml(opt.status)}</div></div>`;
+    })
+    .join("");
+}
+
 export function renderDashboardPage({
   lang = "en",
   theme,
@@ -213,7 +274,7 @@ export function renderDashboardPage({
   </div>
   <div class="perch-wrap">
     <div class="perch-rail" id="perchRail" role="group" aria-label="${escapeHtml(t("perch_label"))}">${renderSsrPerchRail(agents, t)}</div>
-    ${MAGPIE_SVG}
+    ${renderSsrBeeLedge(agents, tasks)}
   </div>
 </div>
 
@@ -237,8 +298,11 @@ export function renderDashboardPage({
     </div>
     <div class="msgs" id="msgList">${renderSsrMessages(messages, t)}</div>
     <form class="composer" id="msgForm">
-      <input id="msgTo" class="input composer-to" value="@all" placeholder="${escapeHtml(t("bus_to_placeholder"))}" aria-label="${escapeHtml(t("bus_to_label"))}">
-      <input id="msgText" class="input composer-text" placeholder="${escapeHtml(t("bus_input_placeholder"))}" aria-label="${escapeHtml(t("bus_input_label"))}" required>
+      <div class="composer-combo" id="msgToCombo">
+        <input id="msgTo" name="to" class="input composer-to" type="text" value="@all" placeholder="${escapeHtml(t("bus_to_placeholder"))}" aria-label="${escapeHtml(t("bus_to_label"))}" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="msgToListbox" aria-haspopup="listbox" autocomplete="off" spellcheck="false">
+        <div id="msgToListbox" class="combo-popover" role="listbox" aria-label="${escapeHtml(t("combo_list_label"))}" hidden>${renderSsrRecipientOptions(agents, tasks, t)}</div>
+      </div>
+      <input id="msgText" name="content" class="input composer-text" type="text" placeholder="${escapeHtml(t("bus_input_placeholder"))}" aria-label="${escapeHtml(t("bus_input_label"))}" required>
       <button type="submit" class="btn primary">${escapeHtml(t("bus_send"))}</button>
     </form>
   </aside>

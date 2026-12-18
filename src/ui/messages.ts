@@ -34,6 +34,10 @@ export const MESSAGES = {
 
   perch_label: { en: "Board agents", zh: "看板 Agent" },
   perch_empty: { en: "No agents joined this board yet.", zh: "尚无 Agent 加入此看板。" },
+  bee_working: { en: "Working on {id}", zh: "处理中 {id}" },
+  bee_reviewing: { en: "Reviewing {id}", zh: "评审中 {id}" },
+  bee_blocked: { en: "Blocked on {id}", zh: "阻塞于 {id}" },
+  bee_resting: { en: "Resting", zh: "休息中" },
 
   search_placeholder: {
     en: "Filter by ID, title, role, assignee...",
@@ -73,6 +77,12 @@ export const MESSAGES = {
   bus_collapse: { en: "Collapse", zh: "收起" },
   bus_to_label: { en: "Recipient", zh: "接收对象" },
   bus_to_placeholder: { en: "@all or agent", zh: "@all 或 Agent" },
+  combo_list_label: { en: "Recipient suggestions", zh: "接收对象候选列表" },
+  combo_all_role: { en: "broadcast", zh: "全员广播" },
+  combo_all_status: { en: "Everyone on board", zh: "看板所有成员" },
+  combo_human_role: { en: "operator", zh: "操作者" },
+  combo_human_status: { en: "Human operator", zh: "人工操作者" },
+  combo_no_matches: { en: "No matching recipients", zh: "无匹配接收对象" },
   bus_input_label: { en: "Message content", zh: "消息内容" },
   bus_input_placeholder: { en: "Post a note to the swarm...", zh: "给 Agent 或全体发消息..." },
   bus_send: { en: "Send", zh: "发送" },

@@ -30,6 +30,10 @@ export const DASHBOARD_CLIENT = String.raw`
   var prevMsgMaxId = 0;
   var prevAllDone = false;
   var toastTimer = 0;
+  var comboOpen = false;
+  var comboFiltering = false;
+  var comboActiveIndex = -1;
+  var comboVisibleOptions = [];
 
   var WALL_COLORS = { light: "#ece6d9", dark: "#1d242e" };
   var ALL_STATUSES = ["todo", "claimed", "in_progress", "review", "done", "blocked"];
@@ -226,17 +230,213 @@ export const DASHBOARD_CLIENT = String.raw`
     }
   }
 
-  function diffAndEmitPlay(snap) {
+  function emitSwarmSync() {
+    emitPlay({
+      kind: "swarm_sync",
+      agents: currentSnap && Array.isArray(currentSnap.agents) ? currentSnap.agents : [],
+      tasks: currentSnap && Array.isArray(currentSnap.tasks) ? currentSnap.tasks : [],
+      activeAgent: activeAgent
+    });
+  }
+
+  function normalizeRecipientHandle(name) {
+    var s = String(name || "").trim();
+    if (!s) return "";
+    return s.charAt(0) === "@" ? s : "@" + s;
+  }
+
+  function resolveAgentComboStatus(agent, tasks) {
+    var rawName = String(agent && agent.name ? agent.name : "").trim();
+    var handle = normalizeRecipientHandle(rawName).toLowerCase();
+    var bestRank = 0;
+    var bestUpdated = -1;
+    var bestTask = null;
+    for (var i = 0; i < tasks.length; i++) {
+      var tk = tasks[i];
+      var assignee = String(tk && tk.assignee ? tk.assignee : "").trim();
+      if (!assignee) continue;
+      if (assignee !== rawName && normalizeRecipientHandle(assignee).toLowerCase() !== handle) continue;
+      var rank = 0;
+      if (tk.status === "blocked") rank = 4;
+      else if (tk.status === "in_progress") rank = 3;
+      else if (tk.status === "claimed") rank = 2;
+      else if (tk.status === "review") rank = 1;
+      if (!rank) continue;
+      var updated = Date.parse(tk.updated_at || "") || 0;
+      if (rank > bestRank || (rank === bestRank && updated > bestUpdated)) {
+        bestRank = rank;
+        bestUpdated = updated;
+        bestTask = tk;
+      }
+    }
+    if (!bestTask) {
+      return { state: "resting", text: t("bee_resting") };
+    }
+    if (bestTask.status === "blocked") {
+      return { state: "blocked", text: t("bee_blocked", { id: bestTask.id }) };
+    }
+    if (bestTask.status === "review") {
+      return { state: "review", text: t("bee_reviewing", { id: bestTask.id }) };
+    }
+    return { state: "working", text: t("bee_working", { id: bestTask.id }) };
+  }
+
+  function buildRecipientOptions() {
+    var opts = [
+      { value: "@all", role: t("combo_all_role"), status: t("combo_all_status"), blocked: false },
+      { value: "@human", role: t("combo_human_role"), status: t("combo_human_status"), blocked: false }
+    ];
+    var agents = currentSnap && Array.isArray(currentSnap.agents) ? currentSnap.agents : [];
+    var tasks = currentSnap && Array.isArray(currentSnap.tasks) ? currentSnap.tasks : [];
+    var seen = Object.create(null);
+    seen["@all"] = true;
+    seen["@human"] = true;
+    for (var i = 0; i < agents.length; i++) {
+      var a = agents[i];
+      var handle = normalizeRecipientHandle(a.name);
+      if (!handle) continue;
+      var key = handle.toLowerCase();
+      if (seen[key]) continue;
+      seen[key] = true;
+      var st = resolveAgentComboStatus(a, tasks);
+      opts.push({
+        value: handle,
+        role: a.role || "worker",
+        status: st.text,
+        blocked: st.state === "blocked"
+      });
+    }
+    return opts;
+  }
+
+  function filterRecipientOptions(allOpts, rawQuery, filtering) {
+    if (!filtering) return allOpts;
+    var q = String(rawQuery || "").trim().toLowerCase();
+    if (!q || q === "@") return allOpts;
+    var qPlain = q.charAt(0) === "@" ? q.slice(1) : q;
+    var prefixHits = [];
+    var otherHits = [];
+    for (var i = 0; i < allOpts.length; i++) {
+      var opt = allOpts[i];
+      var valLower = opt.value.toLowerCase();
+      var valPlain = valLower.charAt(0) === "@" ? valLower.slice(1) : valLower;
+      var roleLower = String(opt.role || "").toLowerCase();
+      var statusLower = String(opt.status || "").toLowerCase();
+      if (valLower.indexOf(q) === 0 || (qPlain && valPlain.indexOf(qPlain) === 0)) {
+        prefixHits.push(opt);
+      } else if (
+        valLower.indexOf(q) !== -1 ||
+        (qPlain && (valPlain.indexOf(qPlain) !== -1 || roleLower.indexOf(qPlain) !== -1 || statusLower.indexOf(qPlain) !== -1))
+      ) {
+        otherHits.push(opt);
+      }
+    }
+    return prefixHits.concat(otherHits);
+  }
+
+  function syncComboActiveDescendant(toEl) {
+    if (!toEl) return;
+    if (comboOpen && comboActiveIndex >= 0 && comboActiveIndex < comboVisibleOptions.length) {
+      toEl.setAttribute("aria-activedescendant", "msgToOpt-" + comboActiveIndex);
+    } else if (typeof toEl.removeAttribute === "function") {
+      toEl.removeAttribute("aria-activedescendant");
+    }
+  }
+
+  function renderComboOptions() {
+    var toEl = $("msgTo");
+    var listbox = $("msgToListbox");
+    if (!toEl || !listbox) return;
+    var allOpts = buildRecipientOptions();
+    var filtered = filterRecipientOptions(allOpts, toEl.value, comboFiltering);
+    comboVisibleOptions = filtered;
+
+    var currentVal = String(toEl.value || "").trim().toLowerCase();
+    if (!filtered.length) {
+      comboActiveIndex = -1;
+    } else if (comboActiveIndex < 0 || comboActiveIndex >= filtered.length) {
+      var matchedIdx = -1;
+      if (!comboFiltering) {
+        for (var m = 0; m < filtered.length; m++) {
+          if (filtered[m].value.toLowerCase() === currentVal) { matchedIdx = m; break; }
+        }
+      }
+      comboActiveIndex = matchedIdx >= 0 ? matchedIdx : 0;
+    }
+
+    if (!filtered.length) {
+      listbox.innerHTML = '<div class="combo-empty">' + esc(t("combo_no_matches")) + "</div>";
+      syncComboActiveDescendant(toEl);
+      return;
+    }
+
+    listbox.innerHTML = filtered.map(function (opt, idx) {
+      var selected = opt.value.toLowerCase() === currentVal;
+      var active = comboOpen && idx === comboActiveIndex;
+      return '<div id="msgToOpt-' + idx + '" class="combo-option' + (active ? " active" : "") + '" role="option" data-combo-index="' + idx + '" data-combo-value="' + esc(opt.value) + '" aria-selected="' + (selected ? "true" : "false") + '">' +
+        '<div class="combo-opt-top">' +
+          '<span class="combo-opt-name">' + esc(opt.value) + "</span>" +
+          '<span class="combo-opt-role">' + esc(opt.role) + "</span>" +
+        "</div>" +
+        '<div class="combo-opt-status' + (opt.blocked ? " blocked" : "") + '">' + esc(opt.status) + "</div>" +
+      "</div>";
+    }).join("");
+
+    syncComboActiveDescendant(toEl);
+    if (comboOpen && comboActiveIndex >= 0 && typeof listbox.querySelector === "function") {
+      var activeNode = listbox.querySelector('[data-combo-index="' + comboActiveIndex + '"]');
+      if (activeNode && typeof activeNode.scrollIntoView === "function") {
+        activeNode.scrollIntoView({ block: "nearest" });
+      }
+    }
+  }
+
+  function openCombo(filtering) {
+    var toEl = $("msgTo");
+    var listbox = $("msgToListbox");
+    if (!toEl || !listbox) return;
+    comboOpen = true;
+    comboFiltering = Boolean(filtering);
+    if (!comboFiltering) comboActiveIndex = -1;
+    renderComboOptions();
+    listbox.hidden = false;
+    toEl.setAttribute("aria-expanded", "true");
+  }
+
+  function closeCombo() {
+    var toEl = $("msgTo");
+    var listbox = $("msgToListbox");
+    comboOpen = false;
+    comboFiltering = false;
+    comboActiveIndex = -1;
+    if (listbox) listbox.hidden = true;
+    if (toEl) {
+      toEl.setAttribute("aria-expanded", "false");
+      if (typeof toEl.removeAttribute === "function") toEl.removeAttribute("aria-activedescendant");
+    }
+  }
+
+  function selectComboOption(value, focusText) {
+    var toEl = $("msgTo");
+    if (toEl) toEl.value = value;
+    closeCombo();
+    renderComboOptions();
+    if (focusText) {
+      var textEl = $("msgText");
+      if (textEl && typeof textEl.focus === "function") textEl.focus();
+    }
+  }
+
+  function diffSnapshot(snap) {
     var boardId = snap && snap.board ? snap.board.id : null;
     if (!snap || boardId !== prevBoardId) {
       seedDiffBaseline(snap);
-      var latestAgent = latestActiveAgentName(snap);
-      emitPlay({ kind: "perch_sync", assignee: latestAgent });
-      return { newTaskIds: new Set(), newMsgIds: new Set() };
+      return { newTaskIds: new Set(), newMsgIds: new Set(), playEvents: [] };
     }
 
     var newTaskIds = new Set();
     var newMsgIds = new Set();
+    var playEvents = [];
     var tasks = snap.tasks || [];
     for (var i = 0; i < tasks.length; i++) {
       var tk = tasks[i];
@@ -246,17 +446,17 @@ export const DASHBOARD_CLIENT = String.raw`
       } else {
         var nowAssignee = tk.assignee || "";
         if (nowAssignee && nowAssignee !== prev.assignee) {
-          emitPlay({ kind: "task_claimed", taskId: tk.id, assignee: nowAssignee });
+          playEvents.push({ kind: "task_claimed", taskId: tk.id, assignee: nowAssignee });
         }
         if (tk.status !== prev.status) {
-          emitPlay({ kind: "task_moved", taskId: tk.id, fromStatus: prev.status, toStatus: tk.status });
+          playEvents.push({ kind: "task_moved", taskId: tk.id, fromStatus: prev.status, toStatus: tk.status, assignee: nowAssignee });
         }
       }
     }
 
     var allDoneNow = tasks.length > 0 && tasks.every(function (tk) { return tk.status === "done"; });
     if (allDoneNow && !prevAllDone) {
-      emitPlay({ kind: "board_completed", boardId: boardId, taskCount: tasks.length });
+      playEvents.push({ kind: "board_completed", boardId: boardId, taskCount: tasks.length });
     }
 
     var msgs = snap.messages || [];
@@ -268,19 +468,17 @@ export const DASHBOARD_CLIENT = String.raw`
       }
     }
     if (latestNewMsg) {
-      emitPlay({ kind: "message_sent", from: latestNewMsg.from, to: latestNewMsg.to, taskId: latestNewMsg.task_id });
+      playEvents.push({ kind: "message_sent", from: latestNewMsg.from, to: latestNewMsg.to, taskId: latestNewMsg.task_id });
     }
 
     seedDiffBaseline(snap);
-    return { newTaskIds: newTaskIds, newMsgIds: newMsgIds };
+    return { newTaskIds: newTaskIds, newMsgIds: newMsgIds, playEvents: playEvents };
   }
 
-  function latestActiveAgentName(snap) {
-    if (!snap || !Array.isArray(snap.agents) || !snap.agents.length) return "";
-    var sorted = snap.agents.slice().sort(function (a, b) {
-      return (Date.parse(b.last_seen) || 0) - (Date.parse(a.last_seen) || 0);
-    });
-    return sorted[0] ? sorted[0].name : "";
+  function flushPlayEvents(events) {
+    for (var i = 0; i < events.length; i++) {
+      emitPlay(events[i]);
+    }
   }
 
   function renderBoardHeader() {
@@ -414,6 +612,7 @@ export const DASHBOARD_CLIENT = String.raw`
       renderRoleFilters([]);
       renderPerchRail([]);
       kanban.innerHTML = '<div class="empty-board"><h2>' + esc(t("empty_board_title")) + "</h2><p>" + esc(t("empty_board_body")) + "</p></div>";
+      emitSwarmSync();
       return;
     }
 
@@ -465,6 +664,7 @@ export const DASHBOARD_CLIENT = String.raw`
     }).join("");
 
     runFlip(kanban, prevRects);
+    emitSwarmSync();
   }
 
   function renderMessages(newMsgIds) {
@@ -703,13 +903,16 @@ export const DASHBOARD_CLIENT = String.raw`
       seedDiffBaseline(null);
       renderKanban();
       renderMessages();
+      renderComboOptions();
       return;
     }
     currentSnap = await api("/api/boards/" + encodeURIComponent(currentBoardId));
-    var diff = diffAndEmitPlay(currentSnap);
+    var diff = diffSnapshot(currentSnap);
     renderKanban(diff.newTaskIds);
     renderMessages(diff.newMsgIds);
+    renderComboOptions();
     if (selectedTaskId && !editingNotes) renderDrawer();
+    flushPlayEvents(diff.playEvents);
   }
 
   function setMobileTab(tab) {
@@ -804,9 +1007,22 @@ export const DASHBOARD_CLIENT = String.raw`
       var name = btn.dataset.agentName || "";
       activeAgent = activeAgent === name ? "" : name;
       renderKanban();
-      if (activeAgent) emitPlay({ kind: "task_claimed", taskId: "", assignee: activeAgent });
     });
   }
+
+  document.addEventListener("swarm:bee-filter", function (ev) {
+    var detail = ev && ev.detail;
+    var name = "";
+    if (detail) {
+      if (typeof detail.agentName === "string") name = detail.agentName;
+      else if (typeof detail.agent === "string") name = detail.agent;
+      else if (typeof detail.assignee === "string") name = detail.assignee;
+      else if (typeof detail.name === "string") name = detail.name;
+    }
+    if (!name) return;
+    activeAgent = activeAgent === name ? "" : name;
+    renderKanban();
+  });
 
   var kanbanEl = $("kanban");
   if (kanbanEl) {
@@ -894,7 +1110,10 @@ export const DASHBOARD_CLIENT = String.raw`
   if (backdrop) backdrop.addEventListener("click", closeDrawer);
 
   document.addEventListener("keydown", function (e) {
-    if (e.key === "Escape" && selectedTaskId) closeDrawer();
+    if (e.key === "Escape") {
+      if (comboOpen) { closeCombo(); return; }
+      if (selectedTaskId) closeDrawer();
+    }
   });
 
   var mobileTabsEl = $("mobileTabs");
@@ -978,10 +1197,84 @@ export const DASHBOARD_CLIENT = String.raw`
     });
   }
 
+  var msgToInput = $("msgTo");
+  var msgToListbox = $("msgToListbox");
+  if (msgToInput && msgToListbox) {
+    msgToInput.addEventListener("focus", function () { openCombo(false); });
+    msgToInput.addEventListener("click", function () { openCombo(false); });
+    msgToInput.addEventListener("input", function () {
+      comboActiveIndex = 0;
+      openCombo(true);
+    });
+    msgToInput.addEventListener("keydown", function (e) {
+      var key = e && e.key;
+      if (key === "ArrowDown") {
+        if (typeof e.preventDefault === "function") e.preventDefault();
+        if (!comboOpen) {
+          openCombo(false);
+        } else if (comboVisibleOptions.length) {
+          comboActiveIndex = (comboActiveIndex + 1) % comboVisibleOptions.length;
+          renderComboOptions();
+        }
+      } else if (key === "ArrowUp") {
+        if (typeof e.preventDefault === "function") e.preventDefault();
+        if (!comboOpen) {
+          openCombo(false);
+        } else if (comboVisibleOptions.length) {
+          comboActiveIndex = comboActiveIndex <= 0 ? comboVisibleOptions.length - 1 : comboActiveIndex - 1;
+          renderComboOptions();
+        }
+      } else if (key === "Enter") {
+        if (comboOpen && comboActiveIndex >= 0 && comboVisibleOptions[comboActiveIndex]) {
+          if (typeof e.preventDefault === "function") e.preventDefault();
+          selectComboOption(comboVisibleOptions[comboActiveIndex].value, false);
+        }
+      } else if (key === "Tab") {
+        if (comboOpen && comboActiveIndex >= 0 && comboVisibleOptions[comboActiveIndex]) {
+          selectComboOption(comboVisibleOptions[comboActiveIndex].value, false);
+        } else if (comboOpen) {
+          closeCombo();
+        }
+      } else if (key === "Escape") {
+        if (comboOpen) {
+          if (typeof e.preventDefault === "function") e.preventDefault();
+          if (typeof e.stopPropagation === "function") e.stopPropagation();
+          closeCombo();
+        }
+      }
+    });
+
+    function handleOptionPick(e, isMouseDown) {
+      var target = e && e.target;
+      var opt = target && typeof target.closest === "function" ? target.closest('[role="option"]') : null;
+      if (!opt) return;
+      if (isMouseDown && typeof e.preventDefault === "function") e.preventDefault();
+      var val = opt.dataset && opt.dataset.comboValue
+        ? opt.dataset.comboValue
+        : (typeof opt.getAttribute === "function" ? opt.getAttribute("data-combo-value") : "");
+      if (val) selectComboOption(val, true);
+    }
+
+    msgToListbox.addEventListener("mousedown", function (e) { handleOptionPick(e, true); });
+    msgToListbox.addEventListener("click", function (e) { handleOptionPick(e, false); });
+
+    function handleOutsideCombo(e) {
+      if (!comboOpen) return;
+      var comboEl = $("msgToCombo");
+      if (!comboEl) { closeCombo(); return; }
+      var target = e && e.target;
+      if (target && typeof comboEl.contains === "function" && comboEl.contains(target)) return;
+      closeCombo();
+    }
+    document.addEventListener("pointerdown", handleOutsideCombo);
+    document.addEventListener("mousedown", handleOutsideCombo);
+  }
+
   var msgForm = $("msgForm");
   if (msgForm) {
     msgForm.addEventListener("submit", async function (e) {
       e.preventDefault();
+      closeCombo();
       if (!currentBoardId) return;
       var toEl = $("msgTo");
       var textEl = $("msgText");
@@ -1064,7 +1357,7 @@ export const DASHBOARD_CLIENT = String.raw`
   setMobileTab("board");
   renderKanban();
   renderMessages();
-  emitPlay({ kind: "perch_sync", assignee: latestActiveAgentName(currentSnap) });
+  renderComboOptions();
   connectSse();
 })();
 `;

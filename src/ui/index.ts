@@ -1,3 +1,10 @@
+export {
+  type AgentBeeStatus,
+  type BeeState,
+  beePaletteIndex,
+  renderSsrBeeLedge,
+  resolveAgentBeeStatuses,
+} from "./bee-state.js";
 export { DASHBOARD_CLIENT } from "./dashboard-client.js";
 export {
   type DashboardInitialData,
@@ -26,7 +33,7 @@ export {
 } from "./layout.js";
 export { plainSummary, renderMarkdown } from "./markdown.js";
 export { MESSAGES, type MessageKey } from "./messages.js";
-export { MAGPIE_SVG, PLAY_CLIENT, PLAY_TEMPLATES } from "./play-client.js";
+export { PLAY_CLIENT, PLAY_TEMPLATES } from "./play-client.js";
 export { PLAY_CSS } from "./play-styles.js";
 export {
   buildLangCookieHeader,

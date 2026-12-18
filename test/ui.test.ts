@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 import type { BoardSnapshot, BoardSummary } from "../src/types.js";
 import * as ui from "../src/ui/index.js";
 import {
+  beePaletteIndex,
   buildDashboardCsp,
   buildDashboardHeaders,
   buildLangCookieHeader,
@@ -17,7 +18,6 @@ import {
   escapeHtml,
   jsonForScript,
   LANG_COOKIE,
-  MAGPIE_SVG,
   MESSAGES,
   type MessageKey,
   PLAY_CLIENT,
@@ -34,6 +34,8 @@ import {
   renderErrorPage,
   renderLoginPage,
   renderMarkdown,
+  renderSsrBeeLedge,
+  resolveAgentBeeStatuses,
   SOLO_CSS,
   sanitizeRedirectPath,
   stringsFor,
@@ -473,6 +475,138 @@ describe("dashboard SSR, zero-JS baseline, and anti-AI-slop rules", () => {
     expect(DASHBOARD_CSS).toMatch(/\.perch-btn\s*\{[^}]*white-space:\s*nowrap/);
     expect(DASHBOARD_CSS).toMatch(/\.msg-task\s*\{[^}]*white-space:\s*nowrap/);
     expect(DASHBOARD_CSS).toMatch(/\.tag-chip\s*\{[^}]*white-space:\s*nowrap/);
+    expect(DASHBOARD_CSS).toMatch(/\.composer-to\s*\{[^}]*height:\s*2\.25rem/);
+    expect(DASHBOARD_CSS).toMatch(/\.composer-to\s*\{[^}]*text-overflow:\s*ellipsis/);
+    expect(DASHBOARD_CSS).toMatch(/\.composer-text\s*\{[^}]*height:\s*2\.25rem/);
+    expect(DASHBOARD_CSS).toMatch(/\.composer-text\s*\{[^}]*width:\s*auto/);
+    expect(DASHBOARD_CSS).toMatch(/\.composer-text\s*\{[^}]*overflow:\s*hidden/);
+    expect(DASHBOARD_CSS).toMatch(/\.composer-text\s*\{[^}]*text-overflow:\s*ellipsis/);
+    expect(DASHBOARD_CSS).toMatch(/\.composer\s+\.btn\s*\{[^}]*height:\s*2\.25rem/);
+    expect(DASHBOARD_CSS).toMatch(
+      /\.combo-popover\s*\{[^}]*bottom:\s*100%;[^}]*margin-bottom:\s*6px/,
+    );
+  });
+
+  it("renders searchable @ recipient combobox markup with ARIA and SSR live status options", () => {
+    const html = renderDashboardPage({
+      lang: "en",
+      theme: "light",
+      initial: SAMPLE_INITIAL,
+      cspNonce: "dash-combo",
+    });
+
+    expect(html).toContain('id="msgToCombo"');
+    expect(html).toContain('id="msgTo"');
+    expect(html).toContain('role="combobox"');
+    expect(html).toContain('aria-expanded="false"');
+    expect(html).toContain('aria-controls="msgToListbox"');
+    expect(html).toContain('id="msgToListbox"');
+    expect(html).toContain('role="listbox"');
+    expect(html).toContain('role="option"');
+    expect(html).toContain('data-combo-value="@all"');
+    expect(html).toContain('data-combo-value="@human"');
+    expect(html).toContain('data-combo-value="@ui"');
+    expect(html).toContain("Working on T-2");
+    expect(html).toContain('data-combo-value="@backend"');
+    expect(html).toContain("Blocked on T-3");
+    expect(html).toContain('id="swarm-bee-ledge"');
+    expect(html).not.toContain("swarm-magpie");
+  });
+});
+
+describe("multi-bee agent state mapping and SSR ledge", () => {
+  it("maps agent live states with priority blocked > in_progress > claimed > review > resting", () => {
+    const agents = [
+      {
+        name: "@lead",
+        role: "lead",
+        board_id: "b1",
+        status: "active",
+        last_seen: "2026-05-01T09:00:00Z",
+      },
+      {
+        name: "@ui",
+        role: "ui",
+        board_id: "b1",
+        status: "active",
+        last_seen: "2026-05-01T09:00:00Z",
+      },
+      {
+        name: "@reviewer",
+        role: "reviewer",
+        board_id: "b1",
+        status: "active",
+        last_seen: "2026-05-01T09:00:00Z",
+      },
+      {
+        name: "@idle",
+        role: "ops",
+        board_id: "b1",
+        status: "active",
+        last_seen: "2026-05-01T08:00:00Z",
+      },
+    ];
+    const tasks = [
+      {
+        ...SAMPLE_SNAPSHOT.tasks[0],
+        id: "T-10",
+        status: "in_progress" as const,
+        assignee: "@lead",
+        updated_at: "2026-05-01T09:05:00Z",
+      },
+      {
+        ...SAMPLE_SNAPSHOT.tasks[0],
+        id: "T-11",
+        status: "blocked" as const,
+        assignee: "@lead",
+        updated_at: "2026-05-01T09:01:00Z",
+      },
+      {
+        ...SAMPLE_SNAPSHOT.tasks[0],
+        id: "T-12",
+        status: "claimed" as const,
+        assignee: "ui",
+        updated_at: "2026-05-01T09:02:00Z",
+      },
+      {
+        ...SAMPLE_SNAPSHOT.tasks[0],
+        id: "T-13",
+        status: "review" as const,
+        assignee: "@reviewer",
+        updated_at: "2026-05-01T09:03:00Z",
+      },
+      {
+        ...SAMPLE_SNAPSHOT.tasks[0],
+        id: "T-14",
+        status: "done" as const,
+        assignee: "@idle",
+        updated_at: "2026-05-01T09:04:00Z",
+      },
+    ];
+
+    const statuses = resolveAgentBeeStatuses(agents, tasks);
+    expect(statuses).toHaveLength(4);
+    expect(statuses[0]).toMatchObject({ agentName: "@lead", state: "blocked", taskId: "T-11" });
+    expect(statuses[1]).toMatchObject({ agentName: "@ui", state: "working", taskId: "T-12" });
+    expect(statuses[2]).toMatchObject({ agentName: "@reviewer", state: "review", taskId: "T-13" });
+    expect(statuses[3]).toMatchObject({ agentName: "@idle", state: "resting", taskId: null });
+    for (const s of statuses) {
+      expect(s.paletteIndex).toBeGreaterThanOrEqual(0);
+      expect(s.paletteIndex).toBeLessThan(6);
+      expect(s.paletteIndex).toBe(beePaletteIndex(s.agentName, s.role));
+    }
+
+    const ledgeHtml = renderSsrBeeLedge(agents, tasks);
+    expect(ledgeHtml).toContain('id="swarm-bee-ledge"');
+    expect(ledgeHtml).toContain('aria-hidden="true"');
+    expect(ledgeHtml).toContain('data-bee-agent="@lead"');
+    expect(ledgeHtml).toContain('data-bee-state="blocked"');
+    expect(ledgeHtml).toContain('data-bee-agent="@ui"');
+    expect(ledgeHtml).toContain('data-bee-state="working"');
+    expect(ledgeHtml).toContain('data-bee-agent="@reviewer"');
+    expect(ledgeHtml).toContain('data-bee-state="review"');
+    expect(ledgeHtml).toContain('data-bee-agent="@idle"');
+    expect(ledgeHtml).toContain('data-bee-state="resting"');
   });
 });
 
@@ -506,83 +640,163 @@ describe("Play layer invariants and client scripts", () => {
   });
 
   it("keeps Play cues aria-hidden, pointer-events: none, and reduced-motion safe", () => {
-    expect(MAGPIE_SVG).toContain('id="swarm-magpie"');
-    expect(MAGPIE_SVG).toContain('aria-hidden="true"');
+    expect(PLAY_TEMPLATES).toContain('class="bee"');
+    expect(PLAY_TEMPLATES).toContain('class="play-dot"');
+    expect(PLAY_TEMPLATES).toContain('class="play-pollen"');
+    expect(PLAY_TEMPLATES).toContain('class="play-puff"');
+    expect(PLAY_TEMPLATES).toContain('class="play-confetti"');
     expect(PLAY_TEMPLATES).toContain('aria-hidden="true"');
     expect(PLAY_CSS).toContain("pointer-events: none;");
     expect(PLAY_CSS).toContain("@media (prefers-reduced-motion: reduce)");
+    expect(PLAY_CSS).toContain(':root[data-motion="paused"]');
   });
 
-  it("runs PLAY_CLIENT in a sandbox and obeys reduced-motion, pause, and slip cap invariants", () => {
+  it("runs PLAY_CLIENT in a sandbox and obeys multi-bee choreography, drag threshold, pollen cap, and motion guards", () => {
     const runPlayHarness = (options: { reduced: boolean; paused: boolean }) => {
-      const listeners = new Map<string, Array<(ev: unknown) => void>>();
+      const docListeners = new Map<string, Array<(ev: unknown) => void>>();
+      const winListeners = new Map<string, Array<(ev: unknown) => void>>();
       const animateCalls: Array<{ target: string; frames: unknown }> = [];
-      const fxChildren: Array<{ className: string; remove: () => void }> = [];
+      const fxChildren: Array<{ className: string }> = [];
+      const beeNodes: Array<ReturnType<typeof makeNode>> = [];
+      const filterEvents: Array<Record<string, unknown>> = [];
 
-      const makeAnim = (onDone?: () => void) => {
-        const anim: { onfinish: (() => void) | null; oncancel: (() => void) | null } = {
-          onfinish: null,
-          oncancel: null,
-        };
-        if (onDone) onDone();
-        return anim;
-      };
+      const makeAnim = () => ({
+        onfinish: null as (() => void) | null,
+        oncancel: null as (() => void) | null,
+        cancel: () => {},
+      });
 
       const makeNode = (id: string, cls = "") => {
+        const listeners = new Map<string, Array<(ev: unknown) => void>>();
+        const classes = new Set<string>(cls ? cls.split(/\s+/).filter(Boolean) : []);
+        const tipNode = { textContent: "" };
         const node = {
           id,
-          className: cls,
+          get className() {
+            return [...classes].join(" ");
+          },
+          set className(v: string) {
+            classes.clear();
+            for (const p of v.split(/\s+/).filter(Boolean)) classes.add(p);
+          },
           dataset: {} as Record<string, string>,
           attrs: {} as Record<string, string>,
           style: { transform: "" },
+          textContent: "",
           classList: {
-            add: (c: string) => {
-              node.className = `${node.className} ${c}`.trim();
-            },
+            add: (c: string) => classes.add(c),
+            remove: (c: string) => classes.delete(c),
+            contains: (c: string) => classes.has(c),
           },
           parentNode: null as { removeChild: (c: unknown) => void } | null,
           setAttribute: (k: string, v: string) => {
             node.attrs[k] = v;
           },
-          getBoundingClientRect: () => ({ left: 100, top: 40, width: 80, height: 28, bottom: 68 }),
-          querySelector: (sel: string) => makeNode(`${id}:${sel}`),
-          querySelectorAll: () => [],
-          cloneNode: () => makeNode(`${id}-clone`, cls),
+          getBoundingClientRect: () => ({
+            left: 120,
+            top: 180,
+            width: 200,
+            height: 96,
+            right: 320,
+            bottom: 276,
+          }),
+          querySelector: (sel: string) => (sel === ".bee-tip" ? tipNode : null),
+          querySelectorAll: () => [] as Array<ReturnType<typeof makeNode>>,
+          cloneNode: () => makeNode(`${id}-clone`, node.className),
+          addEventListener: (name: string, fn: (ev: unknown) => void) => {
+            const list = listeners.get(name) ?? [];
+            list.push(fn);
+            listeners.set(name, list);
+          },
+          removeEventListener: (name: string, fn: (ev: unknown) => void) => {
+            const list = listeners.get(name) ?? [];
+            listeners.set(
+              name,
+              list.filter((item) => item !== fn),
+            );
+          },
+          dispatch: (name: string, ev: unknown) => {
+            for (const fn of listeners.get(name) ?? []) fn(ev);
+          },
           animate: (frames: unknown) => {
             animateCalls.push({ target: id, frames });
             return makeAnim();
           },
-          appendChild: (child: { className: string; parentNode: unknown }) => {
+          appendChild: (child: ReturnType<typeof makeNode>) => {
             child.parentNode = node;
-            fxChildren.push({
-              className: child.className,
-              remove: () => {},
-            });
+            if (node.id === "swarm-fx") fxChildren.push({ className: child.className });
+            if (node.id === "swarm-bees") beeNodes.push(child);
             return child;
           },
           removeChild: () => {},
+          tipNode,
         };
         return node;
       };
 
-      const magpie = makeNode("swarm-magpie");
       const perchWrap = makeNode("perch-wrap");
-      const agentBtn = makeNode("agent-ui");
-      agentBtn.dataset.agentName = "@ui";
-      perchWrap.querySelector = () => agentBtn;
-      perchWrap.querySelectorAll = () => [agentBtn];
+      perchWrap.getBoundingClientRect = () => ({
+        left: 0,
+        top: 50,
+        width: 1000,
+        height: 64,
+        right: 1000,
+        bottom: 114,
+      });
+      const agentUiBtn = makeNode("agent-ui");
+      agentUiBtn.dataset.agentName = "@ui";
+      const agentBeBtn = makeNode("agent-backend");
+      agentBeBtn.dataset.agentName = "@backend";
+      perchWrap.querySelectorAll = () => [agentUiBtn, agentBeBtn];
+
+      const kanban = makeNode("kanban");
+      kanban.getBoundingClientRect = () => ({
+        left: 0,
+        top: 140,
+        width: 840,
+        height: 640,
+        right: 840,
+        bottom: 780,
+      });
+      const cardT2 = makeNode("card-T-2");
+      cardT2.dataset.taskId = "T-2";
+      cardT2.getBoundingClientRect = () => ({
+        left: 260,
+        top: 190,
+        width: 190,
+        height: 110,
+        right: 450,
+        bottom: 300,
+      });
+      const cardT3 = makeNode("card-T-3");
+      cardT3.dataset.taskId = "T-3";
+      cardT3.getBoundingClientRect = () => ({
+        left: 660,
+        top: 190,
+        width: 190,
+        height: 110,
+        right: 850,
+        bottom: 300,
+      });
+      kanban.querySelectorAll = () => [cardT2, cardT3];
 
       const busHead = makeNode("sidebar-head");
       const wallBand = makeNode("wall-band");
-      const slipTpl = makeNode("play-slip", "play-slip");
-      const confettiTpl = makeNode("play-confetti", "play-confetti");
+      const beeLedge = makeNode("swarm-bee-ledge", "bee-ledge");
+      const tplMap: Record<string, ReturnType<typeof makeNode>> = {
+        ".bee": makeNode("tpl-bee", "bee"),
+        ".play-dot": makeNode("tpl-dot", "play-dot"),
+        ".play-pollen": makeNode("tpl-pollen", "play-pollen"),
+        ".play-puff": makeNode("tpl-puff", "play-puff"),
+        ".play-confetti": makeNode("tpl-confetti", "play-confetti"),
+      };
       const templateHost = {
         content: {
-          querySelector: (sel: string) => (sel === ".play-slip" ? slipTpl : confettiTpl),
+          querySelector: (sel: string) => tplMap[sel] ?? null,
         },
       };
 
-      let fxElement: ReturnType<typeof makeNode> | null = null;
+      const createdBodies: Array<ReturnType<typeof makeNode>> = [];
       const doc = {
         hidden: false,
         documentElement: {
@@ -591,14 +805,15 @@ describe("Play layer invariants and client scripts", () => {
         },
         body: {
           appendChild: (child: ReturnType<typeof makeNode>) => {
-            fxElement = child;
+            createdBodies.push(child);
             return child;
           },
         },
         createElement: (tag: string) => makeNode(tag),
         getElementById: (id: string) => {
-          if (id === "swarm-magpie") return magpie;
           if (id === "swarm-play-templates") return templateHost;
+          if (id === "swarm-bee-ledge") return beeLedge;
+          if (id === "kanban") return kanban;
           return null;
         },
         querySelector: (sel: string) => {
@@ -607,11 +822,15 @@ describe("Play layer invariants and client scripts", () => {
           if (sel === ".wall-band") return wallBand;
           return null;
         },
-        querySelectorAll: () => [agentBtn],
+        querySelectorAll: () => [],
         addEventListener: (name: string, fn: (ev: unknown) => void) => {
-          const list = listeners.get(name) ?? [];
+          const list = docListeners.get(name) ?? [];
           list.push(fn);
-          listeners.set(name, list);
+          docListeners.set(name, list);
+        },
+        dispatchEvent: (ev: { type: string; detail?: Record<string, unknown> }) => {
+          if (ev.type === "swarm:bee-filter" && ev.detail) filterEvents.push(ev.detail);
+          return true;
         },
       };
 
@@ -619,39 +838,97 @@ describe("Play layer invariants and client scripts", () => {
         innerWidth: 1200,
         innerHeight: 800,
         matchMedia: () => ({ matches: options.reduced }),
-        addEventListener: () => {},
+        addEventListener: (name: string, fn: (ev: unknown) => void) => {
+          const list = winListeners.get(name) ?? [];
+          list.push(fn);
+          winListeners.set(name, list);
+        },
+        removeEventListener: (name: string, fn: (ev: unknown) => void) => {
+          const list = winListeners.get(name) ?? [];
+          winListeners.set(
+            name,
+            list.filter((item) => item !== fn),
+          );
+        },
       };
 
-      vm.runInNewContext(PLAY_CLIENT, { document: doc, window: win, Date, Math, Promise });
+      vm.runInNewContext(PLAY_CLIENT, {
+        document: doc,
+        window: win,
+        Date,
+        Math,
+        Promise,
+        JSON,
+        Number,
+        String,
+        Array,
+        Object,
+        Boolean,
+        isFinite,
+      });
 
       const dispatch = (detail: Record<string, unknown>) => {
-        for (const fn of listeners.get("swarm:play") ?? []) {
-          fn({ detail });
-        }
+        for (const fn of docListeners.get("swarm:play") ?? []) fn({ detail });
       };
 
+      dispatch({
+        kind: "swarm_sync",
+        agents: SAMPLE_SNAPSHOT.agents,
+        tasks: SAMPLE_SNAPSHOT.tasks,
+        activeAgent: "",
+      });
       dispatch({ kind: "task_claimed", taskId: "T-2", assignee: "@ui" });
-      dispatch({ kind: "task_moved", taskId: "T-2", fromStatus: "in_progress", toStatus: "done" });
-      // Dispatch 5 messages at once; cap must keep concurrent slips <= 3.
-      for (let i = 0; i < 5; i++) {
-        dispatch({ kind: "message_sent", from: "@ui", to: "@all", taskId: "T-2" });
+      dispatch({
+        kind: "task_moved",
+        taskId: "T-3",
+        fromStatus: "in_progress",
+        toStatus: "blocked",
+        assignee: "@backend",
+      });
+      // Dispatch 6 targeted messages at once; cap must keep concurrent pollen particles <= 4.
+      for (let i = 0; i < 6; i++) {
+        dispatch({ kind: "message_sent", from: "@ui", to: "@backend", taskId: "T-2" });
       }
       dispatch({ kind: "board_completed", boardId: "b_1", taskCount: 3 });
 
-      return { fxElement, animateCalls, fxChildren };
+      // Click on first bee triggers filter event; drag > 8px suppresses click.
+      const firstBee = beeNodes[0];
+      if (firstBee) {
+        firstBee.dispatch("click", { preventDefault: () => {}, stopPropagation: () => {} });
+        firstBee.dispatch("pointerdown", { button: 0, clientX: 100, clientY: 100, pointerId: 1 });
+        for (const fn of winListeners.get("pointermove") ?? []) fn({ clientX: 120, clientY: 112 });
+        for (const fn of winListeners.get("pointerup") ?? []) fn({});
+        firstBee.dispatch("click", { preventDefault: () => {}, stopPropagation: () => {} });
+      }
+
+      const fxElement = createdBodies.find((n) => n.id === "swarm-fx") ?? null;
+      const beesElement = createdBodies.find((n) => n.id === "swarm-bees") ?? null;
+      return { fxElement, beesElement, beeNodes, animateCalls, fxChildren, filterEvents, beeLedge };
     };
 
     const active = runPlayHarness({ reduced: false, paused: false });
     expect(active.fxElement?.attrs["aria-hidden"]).toBe("true");
+    expect(active.beesElement?.attrs["aria-hidden"]).toBe("true");
+    expect(active.beeLedge.classList.contains("hydrated")).toBe(true);
+    expect(active.beeNodes).toHaveLength(2);
+    expect(active.beeNodes[0]?.tipNode.textContent).toContain("Working on T-2");
+    expect(active.beeNodes[1]?.tipNode.textContent).toContain("Blocked on T-3");
     expect(active.animateCalls.length).toBeGreaterThan(5);
-    const slipCount = active.fxChildren.filter((c) => c.className.includes("play-slip")).length;
-    expect(slipCount).toBe(3);
+    const pollenCount = active.fxChildren.filter((c) => c.className.includes("play-pollen")).length;
+    expect(pollenCount).toBe(4);
+    const confettiCount = active.fxChildren.filter((c) =>
+      c.className.includes("play-confetti"),
+    ).length;
+    expect(confettiCount).toBe(24);
+    expect(active.filterEvents).toEqual([{ agentName: "@ui" }]);
 
     const reduced = runPlayHarness({ reduced: true, paused: false });
     expect(reduced.animateCalls).toHaveLength(0);
+    expect(reduced.beeNodes).toHaveLength(2);
 
     const paused = runPlayHarness({ reduced: false, paused: true });
     expect(paused.animateCalls).toHaveLength(0);
+    expect(paused.beeNodes).toHaveLength(2);
   });
 
   it("runs DASHBOARD_CLIENT in a sandbox for filtering, drawer open, and swarm:play events", async () => {
@@ -685,7 +962,9 @@ describe("Play layer invariants and client scripts", () => {
           contains: (c: string) => classes.has(c),
         },
         setAttribute: (k: string, v: string) => attrs.set(k, v),
+        removeAttribute: (k: string) => attrs.delete(k),
         getAttribute: (k: string) => attrs.get(k) ?? null,
+        contains: (other: unknown) => other === node,
         addEventListener: (name: string, fn: (ev: unknown) => void) => {
           const list = listeners.get(name) ?? [];
           list.push(fn);
@@ -730,7 +1009,9 @@ describe("Play layer invariants and client scripts", () => {
       "agentCount",
       "msgList",
       "msgForm",
+      "msgToCombo",
       "msgTo",
+      "msgToListbox",
       "msgText",
       "drawerBackdrop",
       "drawer",
@@ -828,7 +1109,49 @@ describe("Play layer invariants and client scripts", () => {
     });
 
     expect(byId.get("kanban")?.innerHTML).toContain("Draft design tokens");
-    expect(emittedPlay.some((e) => e.kind === "perch_sync")).toBe(true);
+    expect(emittedPlay.some((e) => e.kind === "swarm_sync")).toBe(true);
+
+    // Searchable @ combobox opens on focus, filters on input, and supports ArrowDown + Enter + Escape
+    const msgTo = byId.get("msgTo");
+    const msgToListbox = byId.get("msgToListbox");
+    if (msgTo) msgTo.value = "@all";
+    msgTo?.dispatch("focus", {});
+    expect(msgTo?.getAttribute("aria-expanded")).toBe("true");
+    expect(msgToListbox?.hidden).toBe(false);
+    expect(msgToListbox?.innerHTML).toContain("@all");
+    expect(msgToListbox?.innerHTML).toContain("@human");
+    expect(msgToListbox?.innerHTML).toContain("@ui");
+    expect(msgToListbox?.innerHTML).toContain("Working on T-2");
+    expect(msgToListbox?.innerHTML).toContain("@backend");
+    expect(msgToListbox?.innerHTML).toContain("Blocked on T-3");
+
+    if (msgTo) msgTo.value = "back";
+    msgTo?.dispatch("input", { target: { value: "back" } });
+    expect(msgToListbox?.innerHTML).toContain("@backend");
+    expect(msgToListbox?.innerHTML).not.toContain('data-combo-value="@all"');
+
+    let enterPrevented = false;
+    msgTo?.dispatch("keydown", {
+      key: "Enter",
+      preventDefault: () => {
+        enterPrevented = true;
+      },
+      stopPropagation: () => {},
+    });
+    expect(enterPrevented).toBe(true);
+    expect(msgTo?.value).toBe("@backend");
+    expect(msgTo?.getAttribute("aria-expanded")).toBe("false");
+    expect(msgToListbox?.hidden).toBe(true);
+
+    // Bee click custom event toggles agent filter
+    for (const fn of docListeners.get("swarm:bee-filter") ?? []) {
+      fn({ detail: { agentName: "@ui" } });
+    }
+    expect(byId.get("kanban")?.innerHTML).toContain("Build dashboard SSR");
+    expect(byId.get("kanban")?.innerHTML).not.toContain("Verify SMTP trigger");
+    for (const fn of docListeners.get("swarm:bee-filter") ?? []) {
+      fn({ detail: { agentName: "@ui" } });
+    }
 
     // Search filters visible tasks
     byId.get("searchInput")?.dispatch("input", { target: { value: "SMTP" } });

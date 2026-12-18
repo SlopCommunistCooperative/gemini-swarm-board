@@ -77,6 +77,9 @@ export {
   type UpdateTaskInput,
 } from "./types.js";
 export {
+  type AgentBeeStatus,
+  type BeeState,
+  beePaletteIndex,
   buildDashboardCsp,
   buildDashboardHeaders,
   buildLangCookieHeader,
@@ -98,7 +101,6 @@ export {
   type Lang,
   type LoginErrorCode,
   type LoginPageOptions,
-  MAGPIE_SVG,
   MESSAGES,
   type MessageKey,
   type PageOptions,
@@ -119,7 +121,9 @@ export {
   renderLangSwitchForm,
   renderLoginPage,
   renderMarkdown,
+  renderSsrBeeLedge,
   renderThemeSwitchForm,
+  resolveAgentBeeStatuses,
   SOLO_CSS,
   sanitizeRedirectPath,
   stringsFor,
