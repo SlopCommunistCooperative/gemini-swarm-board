@@ -1,3 +1,4 @@
+import { renderBee } from "./bee-state.js";
 import { translator } from "./i18n.js";
 import {
   escapeHtml,
@@ -7,6 +8,8 @@ import {
 } from "./layout.js";
 import type { PagePrefs } from "./prefs.js";
 import { SOLO_CSS } from "./styles.js";
+
+const SOLO_VIEWPORT = "width=device-width, initial-scale=1, viewport-fit=cover";
 
 export type LoginErrorCode = "wrong" | "invalid_request" | "not_configured";
 
@@ -57,19 +60,24 @@ function renderSoloShell({
   redirectTo,
 }: SoloShellOptions): string {
   const t = translator(lang);
-  const body = `<div class="solo-wall">
-  <header class="solo-bar">
-    <span class="solo-brand">${escapeHtml(t("app_name"))}</span>
-    <div class="solo-controls">
-      ${renderThemeSwitchForm(lang, theme, redirectTo, "btn onwall")}
-      ${renderLangSwitchForm(lang, redirectTo, "btn onwall")}
+  const perchedBee = renderBee({
+    state: "resting",
+    paletteIndex: 0,
+    extraClass: "perched",
+  });
+  const body = `<header class="bar">
+  <span class="brand">${escapeHtml(t("app_name"))}</span>
+  ${renderThemeSwitchForm(lang, theme, redirectTo, "btn onwall sm", "")}
+  ${renderLangSwitchForm(lang, redirectTo, "btn onwall sm", "")}
+</header>
+<main class="stage">
+  <div class="solo${wide ? " wide" : ""}">
+    <div class="sheet">
+      ${perchedBee}
+      ${content}
     </div>
-  </header>
-</div>
-<main class="solo-stage">
-  <article class="solo-card${wide ? " wide" : ""}">
-    ${content}
-  </article>
+    <div class="ledge"></div>
+  </div>
 </main>`;
 
   // Strict solo CSP sets default-src 'none', so omit inline data-URI favicon and apply style nonce.
@@ -79,13 +87,14 @@ function renderSoloShell({
     title: `${title} - ${t("app_name")}`,
     css: SOLO_CSS,
     body,
+    viewport: SOLO_VIEWPORT,
     icon: false,
     cspNonce,
   });
 }
 
 function renderAlert(message: string): string {
-  return `<p class="alert warn" role="alert">${escapeHtml(message)}</p>`;
+  return `<p class="alert bad" role="alert">${escapeHtml(message)}</p>`;
 }
 
 export function renderLoginPage({
@@ -108,18 +117,18 @@ export function renderLoginPage({
           : "";
 
   const content = `<h1>${escapeHtml(t("login_title"))}</h1>
-<p class="solo-lead">${escapeHtml(t("login_lead"))}</p>
+<p id="hint">${escapeHtml(t("login_lead"))}</p>
 ${errText ? renderAlert(errText) : ""}
-<form class="solo-form" method="post" action="/login">
-  <div class="solo-field">
+<form method="post" action="/login" class="stack">
+  <div class="field">
     <label for="password">${escapeHtml(t("login_password_label"))}</label>
-    <input class="input" id="password" name="password" type="password" autocomplete="current-password" placeholder="${escapeHtml(t("login_password_placeholder"))}" required autofocus>
+    <input class="input" id="password" name="password" type="password" autocomplete="current-password" aria-describedby="hint" placeholder="${escapeHtml(t("login_password_placeholder"))}" enterkeyhint="go" spellcheck="false" autocapitalize="off" required autofocus>
   </div>
-  <div class="solo-actions">
+  <div class="acts">
     <button type="submit" class="btn primary">${escapeHtml(t("login_submit"))}</button>
   </div>
 </form>
-<p class="solo-note">${escapeHtml(t("login_note"))}</p>`;
+<p class="note">${escapeHtml(t("login_note"))}</p>`;
 
   return renderSoloShell({
     lang,
@@ -161,33 +170,26 @@ export function renderConsentPage({
     )
     .join("\n  ");
 
-  // Allow sits first in DOM order so pressing Enter in the password field submits approval.
+  // Approve sits first in DOM order so pressing Enter in the password field submits approval.
   const content = `<h1>${escapeHtml(t("consent_title", { name: clientName }))}</h1>
-<p class="solo-lead">${escapeHtml(t("consent_lead"))}</p>
-<p class="alert">${escapeHtml(t("consent_warn"))}</p>
-<dl class="facts solo-facts">
-  <div>
-    <dt>${escapeHtml(t("consent_client_label"))}</dt>
-    <dd>${escapeHtml(clientName)}</dd>
-    <dd class="note">${escapeHtml(t("consent_client_note"))}</dd>
-  </div>
-  <div>
-    <dt>${escapeHtml(t("consent_redirect_label"))}</dt>
-    <dd class="mono">${escapeHtml(redirectUri)}</dd>
-  </div>
-  <div>
-    <dt>${escapeHtml(t("consent_scope_label"))}</dt>
-    <dd class="mono">${escapeHtml(scope)}</dd>
-  </div>
+<p>${escapeHtml(t("consent_lead"))}</p>
+<p class="alert"><b>${escapeHtml(t("consent_warn_prefix"))}</b> ${escapeHtml(t("consent_warn_body"))}</p>
+<dl class="facts">
+  <dt>${escapeHtml(t("consent_client_label"))}</dt>
+  <dd>${escapeHtml(clientName)}<p class="note">${escapeHtml(t("consent_client_note"))}</p></dd>
+  <dt>${escapeHtml(t("consent_redirect_label"))}</dt>
+  <dd><code>${escapeHtml(redirectUri)}</code></dd>
+  <dt>${escapeHtml(t("consent_scope_label"))}</dt>
+  <dd><code>${escapeHtml(scope)}</code></dd>
 </dl>
 ${errText ? renderAlert(errText) : ""}
-<form class="solo-form" method="post" action="/oauth/authorize">
+<form method="post" action="/oauth/authorize" class="stack">
   ${hiddenFields}
-  <div class="solo-field">
+  <div class="field">
     <label for="password">${escapeHtml(t("consent_password_label"))}</label>
-    <input class="input" id="password" name="password" type="password" autocomplete="current-password" placeholder="${escapeHtml(t("consent_password_placeholder"))}" required autofocus>
+    <input class="input" id="password" name="password" type="password" autocomplete="current-password" placeholder="${escapeHtml(t("consent_password_placeholder"))}" enterkeyhint="go" spellcheck="false" autocapitalize="off" required autofocus>
   </div>
-  <div class="solo-actions">
+  <div class="acts">
     <button type="submit" class="btn primary" name="decision" value="approve">${escapeHtml(t("consent_allow"))}</button>
     <button type="submit" class="btn" name="decision" value="deny" formnovalidate>${escapeHtml(t("consent_deny"))}</button>
   </div>
@@ -227,13 +229,13 @@ export function renderErrorPage({
         : t("err_invalid_request_body");
 
   const reasonHtml = reason
-    ? `<dl class="facts solo-facts"><div><dt>${escapeHtml(t("err_reason_label"))}</dt><dd class="mono">${escapeHtml(reason)}</dd></div></dl>`
+    ? `<dl class="facts"><dt>${escapeHtml(t("err_reason_label"))}</dt><dd><code>${escapeHtml(reason)}</code></dd></dl>`
     : "";
 
   const content = `<h1>${escapeHtml(title)}</h1>
-<p class="solo-lead">${escapeHtml(body)}</p>
+<p>${escapeHtml(body)}</p>
 ${reasonHtml}
-<div class="solo-actions">
+<div class="acts">
   <a class="btn" href="/login">${escapeHtml(t("err_back_login"))}</a>
 </div>`;
 

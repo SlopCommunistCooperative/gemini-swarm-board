@@ -1,7 +1,9 @@
 import type { SwarmAgent, SwarmTask, TaskStatus } from "../types.js";
 import { escapeHtml } from "./layout.js";
 
-export type BeeState = "working" | "review" | "blocked" | "resting";
+export type BeeState = "resting" | "claimed" | "working" | "review" | "blocked" | "offline";
+
+export type BeePoseState = BeeState | "flying" | "dragged";
 
 export interface AgentBeeStatus {
   agentName: string;
@@ -10,37 +12,64 @@ export interface AgentBeeStatus {
   taskId: string | null;
   taskTitle: string | null;
   paletteIndex: number;
+  seenMinutes: number;
+}
+
+export interface RenderBeeOptions {
+  state: BeePoseState;
+  paletteIndex: number;
+  agentName?: string;
+  extraClass?: string;
 }
 
 const BEE_STATE_RULES: ReadonlyArray<{ status: TaskStatus; state: BeeState }> = [
   { status: "blocked", state: "blocked" },
   { status: "in_progress", state: "working" },
-  { status: "claimed", state: "working" },
+  { status: "claimed", state: "claimed" },
   { status: "review", state: "review" },
 ];
 
-// Flat crisp vector bee (38x28 viewBox) with zero clipPath IDs so clones never collide.
+const OFFLINE_THRESHOLD_MINUTES = 15;
+
 export const BEE_SVG =
-  '<svg class="bee-svg" viewBox="0 0 38 28" width="34" height="25" focusable="false" aria-hidden="true">' +
-  '<g class="bee-wing-r"><path d="M20 12.5C19.5 6.5 24.5 3.5 27.5 6.5 29.5 8.5 26 12.5 20 12.5Z"/></g>' +
-  '<g class="bee-body-group">' +
-  '<polygon class="bee-ink" points="5.5,17.2 2,18.2 5.5,19.4"/>' +
-  '<ellipse class="bee-body" cx="16" cy="18" rx="10.5" ry="6.2"/>' +
-  '<path class="bee-ink" d="M10 13.1C10.8 12.6 11.8 12.3 12.6 12.2L12.6 23.8C11.8 23.7 10.8 23.4 10 22.9Z"/>' +
-  '<path class="bee-ink" d="M15 11.9C15.8 11.8 16.7 11.8 17.5 11.9L17.5 24.1C16.7 24.2 15.8 24.2 15 24.1Z"/>' +
-  '<path class="bee-accent" d="M20 12.3C20.9 12.5 21.7 12.8 22.4 13.2L22.4 22.8C21.7 23.2 20.9 23.5 20 23.7Z"/>' +
-  '<ellipse class="bee-outline" cx="16" cy="18" rx="10.5" ry="6.2"/>' +
-  '<path class="bee-legs" d="M13 24.2L12.2 26.2M17 24.3L16.8 26.4M21 23.8L21.6 25.8"/>' +
-  '<circle class="bee-head" cx="27.2" cy="16.8" r="4.3"/>' +
-  '<circle class="bee-eye" cx="28.8" cy="16" r="1.2"/>' +
-  '<path class="bee-lid" d="M27.3 16.4Q28.8 17.6 30.2 16.4"/>' +
-  '<path class="bee-antenna" d="M28.6 12.9Q30.4 9.2 32.8 9.8M30.1 13.6Q32.5 11.2 34.4 12.2"/>' +
-  '<g class="bee-pollen"><circle cx="11.5" cy="25.6" r="1.35"/><circle cx="16.2" cy="26.1" r="1.15"/><circle cx="21.4" cy="25.5" r="1.2"/></g>' +
+  '<svg class="bee-svg" viewBox="0 0 44 34" aria-hidden="true" focusable="false">' +
+  '<g class="w wb"><path d="M21 14C17.5 5 23.5 .8 27.6 3.2 31 5.4 28.6 11.8 21 14Z"/></g>' +
+  '<g class="bd">' +
+  '<path class="ink" d="M5.6 19.8 1.6 21.1 5.6 22.4Z"/>' +
+  '<ellipse class="gold" cx="17" cy="21" rx="11.5" ry="7.5"/>' +
+  '<path class="acc" d="M9 15.6C6.8 16.5 5.5 18.6 5.5 21S6.8 25.5 9 26.4Z"/>' +
+  '<path class="ink" d="M12 14.3 14.5 13.7V28.3L12 27.7Z"/>' +
+  '<path class="ink" d="M17.5 13.5 20 13.8V28.2L17.5 28.5Z"/>' +
+  '<path class="legs" d="M13.2 28.2 12.4 30.9M17.8 28.5 17.6 31.3M22.2 27.9 22.9 30.5"/>' +
+  '<g class="pollen"><circle cx="12.3" cy="31" r="1.7"/><circle cx="23" cy="30.7" r="1.6"/></g>' +
+  '<circle class="ink head" cx="30.6" cy="19.4" r="5.3"/>' +
+  '<circle class="eye" cx="32.5" cy="18.4" r="1.45"/>' +
+  '<path class="lid" d="M30.9 18.6Q32.5 20 34.1 18.6"/>' +
+  '<path class="ant" d="M31.4 14.4Q32.6 9.6 35.8 9.8M33.3 15Q35.9 11.5 38.6 12.4"/>' +
+  '<circle class="acc" cx="35.9" cy="9.8" r="1.25"/><circle class="acc" cx="38.7" cy="12.4" r="1.25"/>' +
   "</g>" +
-  '<g class="bee-wing-l"><path d="M17.5 13C12 10.5 10 5 14 3.5 17.5 2.5 20.5 7 17.5 13Z"/></g>' +
-  '<g class="bee-puff"><circle cx="33.5" cy="7.5" r="1.6"/><circle cx="36" cy="4.8" r="1.1"/><path d="M32 10.2L33.8 8.8"/></g>' +
-  '<g class="bee-z"><path d="M30.5 7.5h3.4l-3.4 3.4h3.4"/><path d="M34.2 3.2h2.5l-2.5 2.5h2.5"/></g>' +
+  '<g class="w wf"><path d="M19.4 14.2C12.6 11.6 10.6 4.2 15.2 2.6 19.6 1.4 22.6 7.4 19.4 14.2Z"/></g>' +
+  '<g class="loupe"><circle cx="38.6" cy="26.4" r="3.7"/><path d="M36 29.2 33.6 31.8"/></g>' +
+  '<path class="puff" d="M37.4 6.6 39.8 3.4M40.2 8.8 43.4 7.6M34.6 5.8 34.4 2"/>' +
+  '<path class="zz" d="M36 3.6h3.8L36 7.4h3.8"/>' +
   "</svg>";
+
+export const HIVE_SVG =
+  '<svg class="hive" viewBox="0 0 28 24" aria-hidden="true" focusable="false">' +
+  '<path d="M7 2h6l3 5-3 5H7L4 7z"/><path d="M17 7h6l3 5-3 5h-6l-3-5z"/><path d="M7 12h6l3 5-3 5H7l-3-5z"/></svg>';
+
+export const HUMAN_SVG =
+  '<svg class="human" viewBox="0 0 28 24" aria-hidden="true" focusable="false">' +
+  '<circle cx="14" cy="7.5" r="4.5"/><path d="M5 22c0-5.5 4-9 9-9s9 3.5 9 9z"/></svg>';
+
+export function isBeeHome(state: BeeState): boolean {
+  return state === "resting" || state === "offline";
+}
+
+export function beePaletteIndex(index: number): number {
+  const truncated = Number.isFinite(index) ? Math.trunc(index) : 0;
+  return ((truncated % 6) + 6) % 6;
+}
 
 function normalizeAgentHandle(value: string | null): string {
   if (!value) {
@@ -94,22 +123,23 @@ function tasksForAgent(agentName: string, tasks: readonly SwarmTask[]): SwarmTas
   return fuzzy;
 }
 
-export function beePaletteIndex(name: string, role: string): number {
-  const key = `${role.trim().toLowerCase()}:${name.trim().toLowerCase()}`;
-  let hash = 5381;
-  for (let i = 0; i < key.length; i++) {
-    hash = (hash * 33 + key.charCodeAt(i)) >>> 0;
+function computeSeenMinutes(lastSeen: string, nowMs: number): number {
+  const parsed = Date.parse(lastSeen);
+  if (!Number.isFinite(parsed)) {
+    return 999;
   }
-  return hash % 6;
+  return Math.max(0, Math.floor((nowMs - parsed) / 60000));
 }
 
 export function resolveAgentBeeStatuses(
   agents: readonly SwarmAgent[],
   tasks: readonly SwarmTask[],
+  nowMs = Date.now(),
 ): AgentBeeStatus[] {
-  return agents.map((agent) => {
+  return agents.map((agent, index) => {
     const role = agent.role || "worker";
-    const paletteIndex = beePaletteIndex(agent.name, role);
+    const paletteIndex = beePaletteIndex(index);
+    const seenMinutes = computeSeenMinutes(agent.last_seen, nowMs);
     const assigned = tasksForAgent(agent.name, tasks);
 
     for (const rule of BEE_STATE_RULES) {
@@ -123,6 +153,7 @@ export function resolveAgentBeeStatuses(
           taskId: chosen.id,
           taskTitle: chosen.title,
           paletteIndex,
+          seenMinutes,
         };
       }
     }
@@ -130,27 +161,18 @@ export function resolveAgentBeeStatuses(
     return {
       agentName: agent.name,
       role,
-      state: "resting",
+      state: seenMinutes > OFFLINE_THRESHOLD_MINUTES ? "offline" : "resting",
       taskId: null,
       taskTitle: null,
       paletteIndex,
+      seenMinutes,
     };
   });
 }
 
-export function renderSsrBeeLedge(
-  agents: readonly SwarmAgent[],
-  tasks: readonly SwarmTask[],
-): string {
-  if (agents.length === 0) {
-    return '<div id="swarm-bee-ledge" class="bee-ledge" aria-hidden="true"></div>';
-  }
-  const statuses = resolveAgentBeeStatuses(agents, tasks);
-  const beesHtml = statuses
-    .map(
-      (item) =>
-        `<span class="bee-ssr bee-p${item.paletteIndex} bee-${item.state}" data-bee-agent="${escapeHtml(item.agentName)}" data-bee-state="${item.state}">${BEE_SVG}</span>`,
-    )
-    .join("");
-  return `<div id="swarm-bee-ledge" class="bee-ledge" aria-hidden="true">${beesHtml}</div>`;
+export function renderBee(options: RenderBeeOptions): string {
+  const idx = beePaletteIndex(options.paletteIndex);
+  const extra = options.extraClass ? ` ${escapeHtml(options.extraClass)}` : "";
+  const agentAttr = options.agentName ? ` data-bee="${escapeHtml(options.agentName)}"` : "";
+  return `<span class="bee bee-p${idx}${extra}"${agentAttr} data-state="${options.state}" aria-hidden="true">${BEE_SVG}</span>`;
 }

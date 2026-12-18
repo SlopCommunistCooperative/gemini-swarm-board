@@ -5,6 +5,8 @@ import { describe, expect, it } from "vitest";
 import type { BoardSnapshot, BoardSummary } from "../src/types.js";
 import * as ui from "../src/ui/index.js";
 import {
+  BEE_CSS,
+  BEE_SVG,
   beePaletteIndex,
   buildDashboardCsp,
   buildDashboardHeaders,
@@ -16,6 +18,9 @@ import {
   DASHBOARD_CSS,
   type DashboardInitialData,
   escapeHtml,
+  HIVE_SVG,
+  HUMAN_SVG,
+  isBeeHome,
   jsonForScript,
   LANG_COOKIE,
   MESSAGES,
@@ -29,12 +34,12 @@ import {
   plainSummary,
   prefsOfHeaders,
   prefsOfRequest,
+  renderBee,
   renderConsentPage,
   renderDashboardPage,
   renderErrorPage,
   renderLoginPage,
   renderMarkdown,
-  renderSsrBeeLedge,
   resolveAgentBeeStatuses,
   SOLO_CSS,
   sanitizeRedirectPath,
@@ -466,28 +471,27 @@ describe("dashboard SSR, zero-JS baseline, and anti-AI-slop rules", () => {
     }
     expect(allCss).not.toMatch(/radial-gradient|linear-gradient|backdrop-filter/i);
     expect(allCss).not.toMatch(/border-left:\s*3px/i);
+    expect(allCss).not.toContain("#swarm-bees");
+    expect(allCss).not.toMatch(/body\s*\{[^}]*height:\s*100vh/);
+    expect(allCss).not.toMatch(/\.bee[^{]*\{[^}]*touch-action:\s*none/);
     expect(allCss).toContain("@media (prefers-reduced-motion: reduce)");
     expect(allCss).toContain(':root[data-motion="paused"]');
-    expect(DASHBOARD_CSS).toContain("dialog.modal:not([open])");
-    expect(DASHBOARD_CSS).toMatch(/\.perch-wrap\s*\{[^}]*padding:[^;]*2\.25rem/);
-    expect(DASHBOARD_CSS).toMatch(/\.st-btn\s*\{[^}]*white-space:\s*nowrap/);
-    expect(DASHBOARD_CSS).toMatch(/\.chip\s*\{[^}]*white-space:\s*nowrap/);
-    expect(DASHBOARD_CSS).toMatch(/\.perch-btn\s*\{[^}]*white-space:\s*nowrap/);
-    expect(DASHBOARD_CSS).toMatch(/\.msg-task\s*\{[^}]*white-space:\s*nowrap/);
-    expect(DASHBOARD_CSS).toMatch(/\.tag-chip\s*\{[^}]*white-space:\s*nowrap/);
-    expect(DASHBOARD_CSS).toMatch(/\.composer-to\s*\{[^}]*height:\s*2\.25rem/);
-    expect(DASHBOARD_CSS).toMatch(/\.composer-to\s*\{[^}]*text-overflow:\s*ellipsis/);
-    expect(DASHBOARD_CSS).toMatch(/\.composer-text\s*\{[^}]*height:\s*2\.25rem/);
-    expect(DASHBOARD_CSS).toMatch(/\.composer-text\s*\{[^}]*width:\s*auto/);
-    expect(DASHBOARD_CSS).toMatch(/\.composer-text\s*\{[^}]*overflow:\s*hidden/);
-    expect(DASHBOARD_CSS).toMatch(/\.composer-text\s*\{[^}]*text-overflow:\s*ellipsis/);
-    expect(DASHBOARD_CSS).toMatch(/\.composer\s+\.btn\s*\{[^}]*height:\s*2\.25rem/);
-    expect(DASHBOARD_CSS).toMatch(
-      /\.combo-popover\s*\{[^}]*bottom:\s*100%;[^}]*margin-bottom:\s*6px/,
-    );
+    expect(DASHBOARD_CSS).toContain(".modal:not([open])");
+    expect(DASHBOARD_CSS).toContain(".compose");
+    expect(DASHBOARD_CSS).toContain(".to-row");
+    expect(DASHBOARD_CSS).toContain(".text-row");
+    expect(DASHBOARD_CSS).toContain(".combo-pop");
+    expect(DASHBOARD_CSS).toContain(".pad");
+    expect(DASHBOARD_CSS).toContain(".perch-slot");
+    expect(DASHBOARD_CSS).toContain(".cabinet-pop");
+    expect(SOLO_CSS).toContain(".sheet");
+    expect(SOLO_CSS).toContain(".ledge");
+    expect(SOLO_CSS).toContain(".perched");
+    expect(BEE_CSS).toContain('.bee[data-state="claimed"]');
+    expect(BEE_CSS).toContain('.bee[data-state="offline"]');
   });
 
-  it("renders searchable @ recipient combobox markup with ARIA and SSR live status options", () => {
+  it("renders searchable @ recipient combobox, resident SSR bees, and +N cabinet overflow", () => {
     const html = renderDashboardPage({
       lang: "en",
       theme: "light",
@@ -497,6 +501,7 @@ describe("dashboard SSR, zero-JS baseline, and anti-AI-slop rules", () => {
 
     expect(html).toContain('id="msgToCombo"');
     expect(html).toContain('id="msgTo"');
+    expect(html).toContain('id="toStatus"');
     expect(html).toContain('role="combobox"');
     expect(html).toContain('aria-expanded="false"');
     expect(html).toContain('aria-controls="msgToListbox"');
@@ -509,41 +514,91 @@ describe("dashboard SSR, zero-JS baseline, and anti-AI-slop rules", () => {
     expect(html).toContain("Working on T-2");
     expect(html).toContain('data-combo-value="@backend"');
     expect(html).toContain("Blocked on T-3");
-    expect(html).toContain('id="swarm-bee-ledge"');
+    expect(html).toContain('<span class="pad"><span class="bee bee-p0" data-bee="@ui"');
+    expect(html).toContain('<span class="pad"><span class="bee bee-p1" data-bee="@backend"');
+    expect(html).toContain('id="fx" aria-hidden="true"');
+    expect(html).not.toContain('id="swarm-bee-ledge"');
+    expect(html).not.toContain('id="swarm-bees"');
     expect(html).not.toContain("swarm-magpie");
+
+    const manyAgents = Array.from({ length: 12 }, (_, idx) => ({
+      name: `agent-${idx + 1}`,
+      role: "worker",
+      board_id: SAMPLE_BOARD.id,
+      status: "active",
+      last_seen: new Date().toISOString(),
+    }));
+    const crowdedHtml = renderDashboardPage({
+      lang: "en",
+      theme: "light",
+      initial: {
+        ...SAMPLE_INITIAL,
+        snapshot: { ...SAMPLE_SNAPSHOT, agents: manyAgents },
+      },
+      cspNonce: "dash-cabinet",
+    });
+    expect(crowdedHtml).toContain('id="cabinetWrap"');
+    expect(crowdedHtml).toContain('id="cabinetBtn"');
+    expect(crowdedHtml).toContain('id="cabinetPop"');
+    expect(crowdedHtml).toContain("+4 more");
+    expect(crowdedHtml).toContain('data-agent="agent-1"');
+    expect(crowdedHtml).toContain('data-agent="agent-8"');
+    expect(crowdedHtml).toContain('data-agent="agent-12"');
   });
 });
 
-describe("multi-bee agent state mapping and SSR ledge", () => {
-  it("maps agent live states with priority blocked > in_progress > claimed > review > resting", () => {
+describe("multi-bee 6-state model and join-order palette", () => {
+  it("maps 6 live states with priority blocked > in_progress > claimed > review > resting/offline and join-order palette", () => {
+    const nowMs = Date.parse("2026-05-01T10:00:00Z");
     const agents = [
       {
         name: "@lead",
         role: "lead",
         board_id: "b1",
         status: "active",
-        last_seen: "2026-05-01T09:00:00Z",
+        last_seen: "2026-05-01T09:59:00Z",
       },
       {
         name: "@ui",
         role: "ui",
         board_id: "b1",
         status: "active",
-        last_seen: "2026-05-01T09:00:00Z",
+        last_seen: "2026-05-01T09:58:00Z",
+      },
+      {
+        name: "@qa",
+        role: "qa",
+        board_id: "b1",
+        status: "active",
+        last_seen: "2026-05-01T09:57:00Z",
       },
       {
         name: "@reviewer",
         role: "reviewer",
         board_id: "b1",
         status: "active",
-        last_seen: "2026-05-01T09:00:00Z",
+        last_seen: "2026-05-01T09:56:00Z",
       },
       {
         name: "@idle",
         role: "ops",
         board_id: "b1",
         status: "active",
-        last_seen: "2026-05-01T08:00:00Z",
+        last_seen: "2026-05-01T09:55:00Z",
+      },
+      {
+        name: "@away",
+        role: "research",
+        board_id: "b1",
+        status: "active",
+        last_seen: "2026-05-01T09:00:00Z",
+      },
+      {
+        name: "@extra",
+        role: "docs",
+        board_id: "b1",
+        status: "active",
+        last_seen: "2026-05-01T09:59:00Z",
       },
     ];
     const tasks = [
@@ -564,9 +619,16 @@ describe("multi-bee agent state mapping and SSR ledge", () => {
       {
         ...SAMPLE_SNAPSHOT.tasks[0],
         id: "T-12",
-        status: "claimed" as const,
+        status: "in_progress" as const,
         assignee: "ui",
         updated_at: "2026-05-01T09:02:00Z",
+      },
+      {
+        ...SAMPLE_SNAPSHOT.tasks[0],
+        id: "T-15",
+        status: "claimed" as const,
+        assignee: "@qa",
+        updated_at: "2026-05-01T09:02:30Z",
       },
       {
         ...SAMPLE_SNAPSHOT.tasks[0],
@@ -584,29 +646,65 @@ describe("multi-bee agent state mapping and SSR ledge", () => {
       },
     ];
 
-    const statuses = resolveAgentBeeStatuses(agents, tasks);
-    expect(statuses).toHaveLength(4);
-    expect(statuses[0]).toMatchObject({ agentName: "@lead", state: "blocked", taskId: "T-11" });
-    expect(statuses[1]).toMatchObject({ agentName: "@ui", state: "working", taskId: "T-12" });
-    expect(statuses[2]).toMatchObject({ agentName: "@reviewer", state: "review", taskId: "T-13" });
-    expect(statuses[3]).toMatchObject({ agentName: "@idle", state: "resting", taskId: null });
-    for (const s of statuses) {
-      expect(s.paletteIndex).toBeGreaterThanOrEqual(0);
-      expect(s.paletteIndex).toBeLessThan(6);
-      expect(s.paletteIndex).toBe(beePaletteIndex(s.agentName, s.role));
-    }
+    const statuses = resolveAgentBeeStatuses(agents, tasks, nowMs);
+    expect(statuses).toHaveLength(7);
+    expect(statuses[0]).toMatchObject({
+      agentName: "@lead",
+      state: "blocked",
+      taskId: "T-11",
+      paletteIndex: 0,
+    });
+    expect(statuses[1]).toMatchObject({
+      agentName: "@ui",
+      state: "working",
+      taskId: "T-12",
+      paletteIndex: 1,
+    });
+    expect(statuses[2]).toMatchObject({
+      agentName: "@qa",
+      state: "claimed",
+      taskId: "T-15",
+      paletteIndex: 2,
+    });
+    expect(statuses[3]).toMatchObject({
+      agentName: "@reviewer",
+      state: "review",
+      taskId: "T-13",
+      paletteIndex: 3,
+    });
+    expect(statuses[4]).toMatchObject({
+      agentName: "@idle",
+      state: "resting",
+      taskId: null,
+      paletteIndex: 4,
+    });
+    expect(statuses[5]).toMatchObject({
+      agentName: "@away",
+      state: "offline",
+      taskId: null,
+      paletteIndex: 5,
+      seenMinutes: 60,
+    });
+    expect(statuses[6]).toMatchObject({
+      agentName: "@extra",
+      state: "resting",
+      taskId: null,
+      paletteIndex: 0,
+    });
+    expect(statuses.map((s) => s.paletteIndex)).toEqual([0, 1, 2, 3, 4, 5, 0]);
+    expect(beePaletteIndex(7)).toBe(1);
+    expect(isBeeHome("resting")).toBe(true);
+    expect(isBeeHome("offline")).toBe(true);
+    expect(isBeeHome("claimed")).toBe(false);
+    expect(isBeeHome("working")).toBe(false);
 
-    const ledgeHtml = renderSsrBeeLedge(agents, tasks);
-    expect(ledgeHtml).toContain('id="swarm-bee-ledge"');
-    expect(ledgeHtml).toContain('aria-hidden="true"');
-    expect(ledgeHtml).toContain('data-bee-agent="@lead"');
-    expect(ledgeHtml).toContain('data-bee-state="blocked"');
-    expect(ledgeHtml).toContain('data-bee-agent="@ui"');
-    expect(ledgeHtml).toContain('data-bee-state="working"');
-    expect(ledgeHtml).toContain('data-bee-agent="@reviewer"');
-    expect(ledgeHtml).toContain('data-bee-state="review"');
-    expect(ledgeHtml).toContain('data-bee-agent="@idle"');
-    expect(ledgeHtml).toContain('data-bee-state="resting"');
+    const soloBeeHtml = renderBee({ state: "resting", paletteIndex: 0, extraClass: "perched" });
+    expect(soloBeeHtml).toContain('data-state="resting"');
+    expect(soloBeeHtml).toContain("bee-p0 perched");
+    expect(soloBeeHtml).not.toContain('style="');
+    expect(BEE_SVG).toContain('viewBox="0 0 44 34"');
+    expect(HIVE_SVG).toContain('class="hive"');
+    expect(HUMAN_SVG).toContain('class="human"');
   });
 });
 
@@ -616,62 +714,73 @@ describe("Play layer invariants and client scripts", () => {
       expect(() => new vm.Script(script)).not.toThrow();
       expect(script).not.toMatch(/<\/script|`|\$\{/i);
     }
+    expect(PLAY_CLIENT).not.toMatch(/computeAnchors|reanchorBees|bindKanbanScroll|#swarm-bees/);
 
     const html = renderDashboardPage({ initial: SAMPLE_INITIAL, cspNonce: "n" });
     const ids = [...DASHBOARD_CLIENT.matchAll(/\$\("([a-zA-Z0-9_-]+)"\)/g)].map((m) => m[1] ?? "");
-    const dynamicDrawerIds = new Set([
+    const dynamicIds = new Set([
+      "drawerClose",
       "drawerDispatchBtn",
       "notesEditor",
       "drawerAssigneeForm",
       "drawerAssigneeInput",
+      "clearFocus",
+      "cabinetWrap",
+      "cabinetBtn",
+      "cabinetPop",
     ]);
     for (const id of ids) {
-      if (dynamicDrawerIds.has(id)) continue;
+      if (dynamicIds.has(id)) continue;
       expect(html, `missing id="${id}"`).toContain(`id="${id}"`);
     }
 
-    const templateRefs = [...PLAY_CLIENT.matchAll(/\btpl\("\.([a-z-]+)"\)/g)].map(
-      (m) => m[1] ?? "",
-    );
-    expect(templateRefs.length).toBeGreaterThan(0);
-    for (const cls of templateRefs) {
-      expect(PLAY_TEMPLATES).toContain(`class="${cls}"`);
-    }
+    expect(PLAY_TEMPLATES).toContain('class="bee"');
+    expect(PLAY_TEMPLATES).toContain('class="tpl-hive"');
+    expect(PLAY_TEMPLATES).toContain('class="tpl-human"');
   });
 
   it("keeps Play cues aria-hidden, pointer-events: none, and reduced-motion safe", () => {
-    expect(PLAY_TEMPLATES).toContain('class="bee"');
-    expect(PLAY_TEMPLATES).toContain('class="play-dot"');
-    expect(PLAY_TEMPLATES).toContain('class="play-pollen"');
-    expect(PLAY_TEMPLATES).toContain('class="play-puff"');
-    expect(PLAY_TEMPLATES).toContain('class="play-confetti"');
+    expect(PLAY_TEMPLATES).toContain('id="swarm-play-templates"');
     expect(PLAY_TEMPLATES).toContain('aria-hidden="true"');
+    expect(PLAY_CSS).toContain("#fx");
     expect(PLAY_CSS).toContain("pointer-events: none;");
+    expect(PLAY_CSS).toContain(".bee-card");
     expect(PLAY_CSS).toContain("@media (prefers-reduced-motion: reduce)");
     expect(PLAY_CSS).toContain(':root[data-motion="paused"]');
+    expect(PLAY_CSS).not.toContain("#swarm-bees");
   });
 
-  it("runs PLAY_CLIENT in a sandbox and obeys multi-bee choreography, drag threshold, pollen cap, and motion guards", () => {
+  it("runs PLAY_CLIENT in a sandbox and obeys transient flights, scroll cancellation, particle cap, confetti, drag rules, and motion guards", () => {
     const runPlayHarness = (options: { reduced: boolean; paused: boolean }) => {
       const docListeners = new Map<string, Array<(ev: unknown) => void>>();
       const winListeners = new Map<string, Array<(ev: unknown) => void>>();
       const animateCalls: Array<{ target: string; frames: unknown }> = [];
-      const fxChildren: Array<{ className: string }> = [];
-      const beeNodes: Array<ReturnType<typeof makeNode>> = [];
-      const filterEvents: Array<Record<string, unknown>> = [];
+      const fxChildren: Array<ReturnType<typeof makeNode>> = [];
+      const dragEndEvents: number[] = [];
 
-      const makeAnim = () => ({
-        onfinish: null as (() => void) | null,
-        oncancel: null as (() => void) | null,
-        cancel: () => {},
-      });
+      const makeAnim = () => {
+        const anim = {
+          playState: "running",
+          onfinish: null as (() => void) | null,
+          oncancel: null as (() => void) | null,
+          finish: () => {
+            anim.playState = "finished";
+            if (anim.onfinish) anim.onfinish();
+          },
+          cancel: () => {
+            anim.playState = "idle";
+            if (anim.oncancel) anim.oncancel();
+          },
+        };
+        return anim;
+      };
 
       const makeNode = (id: string, cls = "") => {
-        const listeners = new Map<string, Array<(ev: unknown) => void>>();
         const classes = new Set<string>(cls ? cls.split(/\s+/).filter(Boolean) : []);
-        const tipNode = { textContent: "" };
+        const children: Array<ReturnType<typeof makeNode>> = [];
         const node = {
           id,
+          nodeType: 1,
           get className() {
             return [...classes].join(" ");
           },
@@ -681,155 +790,154 @@ describe("Play layer invariants and client scripts", () => {
           },
           dataset: {} as Record<string, string>,
           attrs: {} as Record<string, string>,
-          style: { transform: "" },
+          style: { transform: "", visibility: "" } as Record<string, string>,
+          innerHTML: "",
           textContent: "",
+          children,
           classList: {
             add: (c: string) => classes.add(c),
             remove: (c: string) => classes.delete(c),
             contains: (c: string) => classes.has(c),
+            toggle: (c: string, force?: boolean) => {
+              if (force === undefined) {
+                if (classes.has(c)) classes.delete(c);
+                else classes.add(c);
+              } else if (force) classes.add(c);
+              else classes.delete(c);
+            },
           },
-          parentNode: null as { removeChild: (c: unknown) => void } | null,
+          parentNode: null as {
+            removeChild: (c: unknown) => void;
+            appendChild: (c: unknown) => unknown;
+          } | null,
           setAttribute: (k: string, v: string) => {
             node.attrs[k] = v;
           },
+          getAttribute: (k: string) => node.attrs[k] ?? null,
           getBoundingClientRect: () => ({
             left: 120,
             top: 180,
-            width: 200,
-            height: 96,
-            right: 320,
-            bottom: 276,
+            width: 34,
+            height: 26,
+            right: 154,
+            bottom: 206,
           }),
-          querySelector: (sel: string) => (sel === ".bee-tip" ? tipNode : null),
+          closest: (sel: string) => {
+            if (sel.includes(".bee[data-bee]") && node.dataset.bee) return node;
+            if (sel === ".card") return cardHost;
+            return null;
+          },
+          contains: (other: unknown) => other === node,
+          querySelector: () => null,
           querySelectorAll: () => [] as Array<ReturnType<typeof makeNode>>,
           cloneNode: () => makeNode(`${id}-clone`, node.className),
-          addEventListener: (name: string, fn: (ev: unknown) => void) => {
-            const list = listeners.get(name) ?? [];
-            list.push(fn);
-            listeners.set(name, list);
-          },
-          removeEventListener: (name: string, fn: (ev: unknown) => void) => {
-            const list = listeners.get(name) ?? [];
-            listeners.set(
-              name,
-              list.filter((item) => item !== fn),
-            );
-          },
-          dispatch: (name: string, ev: unknown) => {
-            for (const fn of listeners.get(name) ?? []) fn(ev);
-          },
           animate: (frames: unknown) => {
-            animateCalls.push({ target: id, frames });
+            animateCalls.push({ target: node.className || id, frames });
             return makeAnim();
           },
           appendChild: (child: ReturnType<typeof makeNode>) => {
             child.parentNode = node;
-            if (node.id === "swarm-fx") fxChildren.push({ className: child.className });
-            if (node.id === "swarm-bees") beeNodes.push(child);
+            children.push(child);
+            if (node.id === "fx") fxChildren.push(child);
             return child;
           },
-          removeChild: () => {},
-          tipNode,
+          removeChild: (child: ReturnType<typeof makeNode>) => {
+            const idx = children.indexOf(child);
+            if (idx >= 0) children.splice(idx, 1);
+            if (node.id === "fx") {
+              const fxIdx = fxChildren.indexOf(child);
+              if (fxIdx >= 0) fxChildren.splice(fxIdx, 1);
+            }
+          },
+          remove: () => {
+            node.parentNode?.removeChild(node);
+          },
         };
         return node;
       };
 
-      const perchWrap = makeNode("perch-wrap");
-      perchWrap.getBoundingClientRect = () => ({
+      const fxNode = makeNode("fx");
+      fxNode.setAttribute("aria-hidden", "true");
+      const wallNode = makeNode("wall", "wall");
+      wallNode.getBoundingClientRect = () => ({
         left: 0,
-        top: 50,
-        width: 1000,
-        height: 64,
-        right: 1000,
-        bottom: 114,
+        top: 0,
+        width: 900,
+        height: 180,
+        right: 900,
+        bottom: 180,
       });
-      const agentUiBtn = makeNode("agent-ui");
-      agentUiBtn.dataset.agentName = "@ui";
-      const agentBeBtn = makeNode("agent-backend");
-      agentBeBtn.dataset.agentName = "@backend";
-      perchWrap.querySelectorAll = () => [agentUiBtn, agentBeBtn];
-
-      const kanban = makeNode("kanban");
-      kanban.getBoundingClientRect = () => ({
+      const shelfNode = makeNode("shelf", "shelf");
+      shelfNode.getBoundingClientRect = () => ({
         left: 0,
-        top: 140,
-        width: 840,
-        height: 640,
-        right: 840,
-        bottom: 780,
+        top: 180,
+        width: 900,
+        height: 80,
+        right: 900,
+        bottom: 260,
       });
-      const cardT2 = makeNode("card-T-2");
-      cardT2.dataset.taskId = "T-2";
-      cardT2.getBoundingClientRect = () => ({
-        left: 260,
-        top: 190,
-        width: 190,
-        height: 110,
-        right: 450,
-        bottom: 300,
-      });
-      const cardT3 = makeNode("card-T-3");
-      cardT3.dataset.taskId = "T-3";
-      cardT3.getBoundingClientRect = () => ({
-        left: 660,
-        top: 190,
-        width: 190,
-        height: 110,
-        right: 850,
-        bottom: 300,
-      });
-      kanban.querySelectorAll = () => [cardT2, cardT3];
+      const cardHost = makeNode("card-T-2", "card");
+      const sendBtn = makeNode("sendBtn", "btn primary send");
+      const beeUi = makeNode("bee-ui", "bee bee-p0");
+      beeUi.dataset.bee = "@ui";
+      beeUi.dataset.state = "working";
+      beeUi.style.visibility = "hidden";
+      const beeBe = makeNode("bee-be", "bee bee-p1");
+      beeBe.dataset.bee = "@backend";
+      beeBe.dataset.state = "blocked";
+      const beeHome = makeNode("bee-home", "bee bee-p2");
+      beeHome.dataset.bee = "@ops";
+      beeHome.dataset.state = "resting";
 
-      const busHead = makeNode("sidebar-head");
-      const wallBand = makeNode("wall-band");
-      const beeLedge = makeNode("swarm-bee-ledge", "bee-ledge");
-      const tplMap: Record<string, ReturnType<typeof makeNode>> = {
-        ".bee": makeNode("tpl-bee", "bee"),
-        ".play-dot": makeNode("tpl-dot", "play-dot"),
-        ".play-pollen": makeNode("tpl-pollen", "play-pollen"),
-        ".play-puff": makeNode("tpl-puff", "play-puff"),
-        ".play-confetti": makeNode("tpl-confetti", "play-confetti"),
-      };
+      const tplBee = makeNode("tpl-bee", "bee");
       const templateHost = {
         content: {
-          querySelector: (sel: string) => tplMap[sel] ?? null,
+          querySelector: (sel: string) => (sel === ".bee" ? tplBee : null),
         },
       };
 
-      const createdBodies: Array<ReturnType<typeof makeNode>> = [];
       const doc = {
         hidden: false,
         documentElement: {
           dataset: options.paused ? { motion: "paused" } : ({} as Record<string, string>),
+          classList: makeNode("html").classList,
           animate: () => makeAnim(),
         },
         body: {
-          appendChild: (child: ReturnType<typeof makeNode>) => {
-            createdBodies.push(child);
-            return child;
-          },
+          appendChild: (child: ReturnType<typeof makeNode>) => child,
         },
         createElement: (tag: string) => makeNode(tag),
         getElementById: (id: string) => {
+          if (id === "fx") return fxNode;
+          if (id === "shelf") return shelfNode;
+          if (id === "sendBtn") return sendBtn;
           if (id === "swarm-play-templates") return templateHost;
-          if (id === "swarm-bee-ledge") return beeLedge;
-          if (id === "kanban") return kanban;
           return null;
         },
         querySelector: (sel: string) => {
-          if (sel === ".perch-wrap") return perchWrap;
-          if (sel === ".sidebar-head") return busHead;
-          if (sel === ".wall-band") return wallBand;
+          if (sel === ".wall") return wallNode;
           return null;
         },
-        querySelectorAll: () => [],
+        querySelectorAll: (sel: string) => {
+          if (sel === ".perch-slot .bee") return [beeHome];
+          if (sel.includes(".bee[data-bee]")) return [beeUi, beeBe, beeHome];
+          if (sel.includes("#fx")) return [...fxChildren];
+          return [];
+        },
         addEventListener: (name: string, fn: (ev: unknown) => void) => {
           const list = docListeners.get(name) ?? [];
           list.push(fn);
           docListeners.set(name, list);
         },
-        dispatchEvent: (ev: { type: string; detail?: Record<string, unknown> }) => {
-          if (ev.type === "swarm:bee-filter" && ev.detail) filterEvents.push(ev.detail);
+        removeEventListener: (name: string, fn: (ev: unknown) => void) => {
+          const list = docListeners.get(name) ?? [];
+          docListeners.set(
+            name,
+            list.filter((item) => item !== fn),
+          );
+        },
+        dispatchEvent: (ev: { type: string }) => {
+          if (ev.type === "swarm:drag-end") dragEndEvents.push(1);
           return true;
         },
       };
@@ -837,7 +945,9 @@ describe("Play layer invariants and client scripts", () => {
       const win = {
         innerWidth: 1200,
         innerHeight: 800,
-        matchMedia: () => ({ matches: options.reduced }),
+        matchMedia: (q: string) => ({
+          matches: q.includes("reduced-motion") ? options.reduced : true,
+        }),
         addEventListener: (name: string, fn: (ev: unknown) => void) => {
           const list = winListeners.get(name) ?? [];
           list.push(fn);
@@ -852,9 +962,25 @@ describe("Play layer invariants and client scripts", () => {
         },
       };
 
+      let timers: Array<() => void> = [];
+      const fakeSetTimeout = (fn: () => void) => {
+        timers.push(fn);
+        return timers.length;
+      };
+      const fakeClearTimeout = () => {};
+
       vm.runInNewContext(PLAY_CLIENT, {
         document: doc,
         window: win,
+        performance: { now: () => 5000 },
+        setTimeout: fakeSetTimeout,
+        clearTimeout: fakeClearTimeout,
+        CustomEvent: class {
+          type: string;
+          constructor(type: string) {
+            this.type = type;
+          }
+        },
         Date,
         Math,
         Promise,
@@ -864,6 +990,8 @@ describe("Play layer invariants and client scripts", () => {
         Array,
         Object,
         Boolean,
+        Set,
+        Map,
         isFinite,
       });
 
@@ -876,62 +1004,74 @@ describe("Play layer invariants and client scripts", () => {
         agents: SAMPLE_SNAPSHOT.agents,
         tasks: SAMPLE_SNAPSHOT.tasks,
         activeAgent: "",
+        movers: ["@ui"],
+        fromCenters: { "@ui": { x: 80, y: 120, w: 42, h: 32 } },
+        targetCenters: { "@ui": { x: 420, y: 240, w: 33, h: 26 } },
       });
-      dispatch({ kind: "task_claimed", taskId: "T-2", assignee: "@ui" });
-      dispatch({
-        kind: "task_moved",
-        taskId: "T-3",
-        fromStatus: "in_progress",
-        toStatus: "blocked",
-        assignee: "@backend",
-      });
-      // Dispatch 6 targeted messages at once; cap must keep concurrent pollen particles <= 4.
+      const fxDuringFlight = fxChildren.length;
+      for (const fn of docListeners.get("scroll") ?? []) fn({ target: doc });
+      const fxAfterScroll = fxChildren.length;
+      const hiddenAfterScroll = [beeUi, beeBe, beeHome].filter(
+        (b) => b.style.visibility === "hidden",
+      ).length;
+
       for (let i = 0; i < 6; i++) {
         dispatch({ kind: "message_sent", from: "@ui", to: "@backend", taskId: "T-2" });
       }
+      const grainCount = fxChildren.filter((c) => c.className.includes("grain")).length;
+
+      timers = [];
       dispatch({ kind: "board_completed", boardId: "b_1", taskCount: 3 });
+      for (const fn of timers) fn();
+      const confettiCount = fxChildren.filter((c) => c.className.includes("scrap")).length;
 
-      // Click on first bee triggers filter event; drag > 8px suppresses click.
-      const firstBee = beeNodes[0];
-      if (firstBee) {
-        firstBee.dispatch("click", { preventDefault: () => {}, stopPropagation: () => {} });
-        firstBee.dispatch("pointerdown", { button: 0, clientX: 100, clientY: 100, pointerId: 1 });
-        for (const fn of winListeners.get("pointermove") ?? []) fn({ clientX: 120, clientY: 112 });
-        for (const fn of winListeners.get("pointerup") ?? []) fn({});
-        firstBee.dispatch("click", { preventDefault: () => {}, stopPropagation: () => {} });
+      for (const fn of docListeners.get("pointerdown") ?? []) {
+        fn({ target: beeBe, button: 0, pointerType: "touch", clientX: 100, clientY: 100 });
       }
+      for (const fn of winListeners.get("pointermove") ?? []) fn({ clientX: 150, clientY: 150 });
+      const touchHeld = beeBe.classList.contains("held");
 
-      const fxElement = createdBodies.find((n) => n.id === "swarm-fx") ?? null;
-      const beesElement = createdBodies.find((n) => n.id === "swarm-bees") ?? null;
-      return { fxElement, beesElement, beeNodes, animateCalls, fxChildren, filterEvents, beeLedge };
+      for (const fn of docListeners.get("pointerdown") ?? []) {
+        fn({ target: beeBe, button: 0, pointerType: "mouse", clientX: 100, clientY: 100 });
+      }
+      for (const fn of winListeners.get("pointermove") ?? []) fn({ clientX: 140, clientY: 125 });
+      const mouseHeld = beeBe.classList.contains("held");
+      for (const fn of winListeners.get("pointerup") ?? []) fn({});
+
+      return {
+        fxDuringFlight,
+        fxAfterScroll,
+        hiddenAfterScroll,
+        grainCount,
+        confettiCount,
+        touchHeld,
+        mouseHeld,
+        animateCalls,
+      };
     };
 
     const active = runPlayHarness({ reduced: false, paused: false });
-    expect(active.fxElement?.attrs["aria-hidden"]).toBe("true");
-    expect(active.beesElement?.attrs["aria-hidden"]).toBe("true");
-    expect(active.beeLedge.classList.contains("hydrated")).toBe(true);
-    expect(active.beeNodes).toHaveLength(2);
-    expect(active.beeNodes[0]?.tipNode.textContent).toContain("Working on T-2");
-    expect(active.beeNodes[1]?.tipNode.textContent).toContain("Blocked on T-3");
-    expect(active.animateCalls.length).toBeGreaterThan(5);
-    const pollenCount = active.fxChildren.filter((c) => c.className.includes("play-pollen")).length;
-    expect(pollenCount).toBe(4);
-    const confettiCount = active.fxChildren.filter((c) =>
-      c.className.includes("play-confetti"),
-    ).length;
-    expect(confettiCount).toBe(24);
-    expect(active.filterEvents).toEqual([{ agentName: "@ui" }]);
+    expect(active.fxDuringFlight).toBeGreaterThan(0);
+    expect(active.fxAfterScroll).toBe(0);
+    expect(active.hiddenAfterScroll).toBe(0);
+    expect(active.grainCount).toBe(4);
+    expect(active.confettiCount).toBe(64);
+    expect(active.touchHeld).toBe(false);
+    expect(active.mouseHeld).toBe(true);
+    expect(active.animateCalls.length).toBeGreaterThan(10);
 
     const reduced = runPlayHarness({ reduced: true, paused: false });
     expect(reduced.animateCalls).toHaveLength(0);
-    expect(reduced.beeNodes).toHaveLength(2);
+    expect(reduced.fxDuringFlight).toBe(0);
+    expect(reduced.hiddenAfterScroll).toBe(0);
 
     const paused = runPlayHarness({ reduced: false, paused: true });
     expect(paused.animateCalls).toHaveLength(0);
-    expect(paused.beeNodes).toHaveLength(2);
+    expect(paused.fxDuringFlight).toBe(0);
+    expect(paused.hiddenAfterScroll).toBe(0);
   });
 
-  it("runs DASHBOARD_CLIENT in a sandbox for filtering, drawer open, and swarm:play events", async () => {
+  it("runs DASHBOARD_CLIENT in a sandbox for focus dimming, search filtering, 2-row combobox, drawer open, and swarm:play events", async () => {
     const html = renderDashboardPage({ lang: "en", initial: SAMPLE_INITIAL, cspNonce: "n" });
     const bootJson = /id="swarm-boot"[^>]*>([\s\S]*?)<\/script>/.exec(html)?.[1] ?? "{}";
 
@@ -960,6 +1100,13 @@ describe("Play layer invariants and client scripts", () => {
           add: (c: string) => classes.add(c),
           remove: (c: string) => classes.delete(c),
           contains: (c: string) => classes.has(c),
+          toggle: (c: string, force?: boolean) => {
+            if (force === undefined) {
+              if (classes.has(c)) classes.delete(c);
+              else classes.add(c);
+            } else if (force) classes.add(c);
+            else classes.delete(c);
+          },
         },
         setAttribute: (k: string, v: string) => attrs.set(k, v),
         removeAttribute: (k: string) => attrs.delete(k),
@@ -980,6 +1127,7 @@ describe("Play layer invariants and client scripts", () => {
         showModal: () => {},
         close: () => {},
         focus: () => {},
+        select: () => {},
       };
       byId.set(id, node);
       return node;
@@ -988,33 +1136,44 @@ describe("Play layer invariants and client scripts", () => {
     for (const id of [
       "swarm-boot",
       "boardSelect",
-      "newBoardBtn",
-      "newTaskBtn",
+      "motionToggleBtn",
+      "motionToggleBtnM",
       "themeToggleBtn",
+      "themeToggleBtnM",
       "moreMenu",
       "menuBoardId",
       "menuMcpEndpoint",
+      "newBoardBtn",
       "copyMcpBtn",
-      "motionToggleBtn",
+      "newTaskBtn",
+      "newTaskBtnM",
       "boardTitle",
+      "boardSub",
       "boardGoal",
+      "down",
       "connNotice",
-      "perchRail",
+      "shelf",
+      "viewbar",
+      "mobMsgCount",
+      "tools",
       "searchInput",
       "roleFilters",
+      "focusNote",
       "clearFiltersBtn",
-      "mobileTabs",
-      "mobMsgCount",
       "kanban",
-      "agentCount",
+      "rail",
+      "liveStatus",
       "msgList",
       "msgForm",
       "msgToCombo",
       "msgTo",
-      "msgToListbox",
+      "toStatus",
       "msgText",
+      "sendBtn",
+      "msgToListbox",
       "drawerBackdrop",
       "drawer",
+      "drawerGrab",
       "drawerHead",
       "drawerBody",
       "boardDlg",
@@ -1031,6 +1190,7 @@ describe("Play layer invariants and client scripts", () => {
       "tDesc",
       "tSendMail",
       "toast",
+      "said",
     ]) {
       makeEl(id);
     }
@@ -1051,7 +1211,11 @@ describe("Play layer invariants and client scripts", () => {
     };
 
     const doc = {
-      documentElement: { dataset: {} as Record<string, string> },
+      documentElement: {
+        dataset: {} as Record<string, string>,
+        style: {} as Record<string, string>,
+        classList: makeEl("html").classList,
+      },
       body: { dataset: {} as Record<string, string> },
       getElementById: (id: string) => byId.get(id) ?? null,
       querySelector: () => null,
@@ -1085,10 +1249,13 @@ describe("Play layer invariants and client scripts", () => {
     }
 
     const win = {
-      innerWidth: 1200,
+      innerWidth: 1280,
       innerHeight: 800,
       location: { href: "/" },
-      matchMedia: () => ({ matches: false, addEventListener: () => {} }),
+      matchMedia: (q: string) => ({
+        matches: q.includes("min-width: 900px"),
+        addEventListener: () => {},
+      }),
     };
 
     vm.runInNewContext(DASHBOARD_CLIENT, {
@@ -1100,6 +1267,8 @@ describe("Play layer invariants and client scripts", () => {
       localStorage: { getItem: () => null, setItem: () => {} },
       setTimeout,
       clearTimeout,
+      setInterval: () => 0,
+      clearInterval: () => {},
       Date,
       Map,
       Set,
@@ -1111,7 +1280,6 @@ describe("Play layer invariants and client scripts", () => {
     expect(byId.get("kanban")?.innerHTML).toContain("Draft design tokens");
     expect(emittedPlay.some((e) => e.kind === "swarm_sync")).toBe(true);
 
-    // Searchable @ combobox opens on focus, filters on input, and supports ArrowDown + Enter + Escape
     const msgTo = byId.get("msgTo");
     const msgToListbox = byId.get("msgToListbox");
     if (msgTo) msgTo.value = "@all";
@@ -1127,7 +1295,7 @@ describe("Play layer invariants and client scripts", () => {
 
     if (msgTo) msgTo.value = "back";
     msgTo?.dispatch("input", { target: { value: "back" } });
-    expect(msgToListbox?.innerHTML).toContain("@backend");
+    expect(msgToListbox?.innerHTML).toContain("<mark>back</mark>");
     expect(msgToListbox?.innerHTML).not.toContain('data-combo-value="@all"');
 
     let enterPrevented = false;
@@ -1140,15 +1308,16 @@ describe("Play layer invariants and client scripts", () => {
     });
     expect(enterPrevented).toBe(true);
     expect(msgTo?.value).toBe("@backend");
+    expect(byId.get("toStatus")?.textContent).toBe("Blocked on T-3");
     expect(msgTo?.getAttribute("aria-expanded")).toBe("false");
     expect(msgToListbox?.hidden).toBe(true);
 
-    // Bee click custom event toggles agent filter
     for (const fn of docListeners.get("swarm:bee-filter") ?? []) {
       fn({ detail: { agentName: "@ui" } });
     }
-    expect(byId.get("kanban")?.innerHTML).toContain("Build dashboard SSR");
-    expect(byId.get("kanban")?.innerHTML).not.toContain("Verify SMTP trigger");
+    expect(byId.get("kanban")?.innerHTML).toContain('class="card mine" data-task-id="T-2"');
+    expect(byId.get("kanban")?.innerHTML).toContain('class="card dim" data-task-id="T-3"');
+    expect(byId.get("focusNote")?.hidden).toBe(false);
     for (const fn of docListeners.get("swarm:bee-filter") ?? []) {
       fn({ detail: { agentName: "@ui" } });
     }
@@ -1162,7 +1331,11 @@ describe("Play layer invariants and client scripts", () => {
     byId.get("kanban")?.dispatch("click", {
       target: {
         closest: (sel: string) =>
-          sel === "[data-task-id]" ? { dataset: { taskId: "T-2" } } : null,
+          sel === ".card-open"
+            ? { closest: () => ({ dataset: { taskId: "T-2" } }) }
+            : sel === "[data-task-id]"
+              ? { dataset: { taskId: "T-2" } }
+              : null,
       },
     });
     expect(byId.get("drawer")?.classList.contains("open")).toBe(true);
