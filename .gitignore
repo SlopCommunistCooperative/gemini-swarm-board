@@ -1,6 +1,10 @@
+.DS_Store
 node_modules/
+dist/
 state/
 *.env
 !swarm.env.example
 *-creds.json
-.DS_Store
+*.log
+*.jsonl
+*.tsbuildinfo

@@ -1,0 +1,12 @@
+.git
+.github
+.gitignore
+node_modules
+dist
+state
+test
+*.env
+*-creds.json
+*.log
+*.jsonl
+*.tsbuildinfo
