@@ -1,8 +1,14 @@
 export {
   type AgentBeeStatus,
+  BEE_SVG,
+  type BeePoseState,
   type BeeState,
   beePaletteIndex,
-  renderSsrBeeLedge,
+  HIVE_SVG,
+  HUMAN_SVG,
+  isBeeHome,
+  type RenderBeeOptions,
+  renderBee,
   resolveAgentBeeStatuses,
 } from "./bee-state.js";
 export { DASHBOARD_CLIENT } from "./dashboard-client.js";
@@ -34,7 +40,7 @@ export {
 export { plainSummary, renderMarkdown } from "./markdown.js";
 export { MESSAGES, type MessageKey } from "./messages.js";
 export { PLAY_CLIENT, PLAY_TEMPLATES } from "./play-client.js";
-export { PLAY_CSS } from "./play-styles.js";
+export { BEE_CSS, PLAY_CSS } from "./play-styles.js";
 export {
   buildLangCookieHeader,
   buildThemeCookieHeader,

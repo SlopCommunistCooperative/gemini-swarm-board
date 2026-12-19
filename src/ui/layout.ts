@@ -6,6 +6,9 @@ const WALL_COLORS: Record<Theme, string> = {
   dark: "#1d242e",
 };
 
+const DEFAULT_VIEWPORT =
+  "width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content";
+
 const FAVICON_DATA_URI =
   "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23ece6d9'/%3E%3Cpath d='M5 21h22v1.5H5z' fill='%231c2127'/%3E%3Cpath d='M9 19l5-8 9 3-4 5z' fill='%231c2127'/%3E%3Cpath d='M13 15l7 1-3 3z' fill='%23165e7a'/%3E%3Cpath d='M23 13l4-1-3 2.5z' fill='%23c9883b'/%3E%3C/svg%3E";
 
@@ -64,6 +67,7 @@ export interface PageOptions extends PagePrefs {
   title: string;
   css: string;
   body: string;
+  viewport?: string;
   icon?: boolean;
   cspNonce?: string;
 }
@@ -74,6 +78,7 @@ export function renderDocument({
   title,
   css,
   body,
+  viewport = DEFAULT_VIEWPORT,
   icon = true,
   cspNonce,
 }: PageOptions): string {
@@ -88,7 +93,7 @@ export function renderDocument({
 <html lang="${htmlLang}"${themeAttr}>
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="${escapeHtml(viewport)}">
 <meta name="color-scheme" content="light dark">
 <meta name="theme-color" content="${lightWall}" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="${darkWall}" media="(prefers-color-scheme: dark)">
@@ -106,17 +111,19 @@ export function renderLangSwitchForm(
   lang: Lang,
   redirectTo: string,
   buttonClass = "btn onwall",
+  buttonId = "",
 ): string {
   const t = translator(lang);
   const nextLang: Lang = lang === "zh" ? "en" : "zh";
   const nextLabel = nextLang === "zh" ? "中文" : "English";
   const nextHtmlLang = nextLang === "zh" ? "zh-Hans" : "en";
   const safeRedirect = escapeHtml(sanitizeRedirectPath(redirectTo, "/"));
+  const idAttr = buttonId ? ` id="${escapeHtml(buttonId)}"` : "";
 
   return `<form method="post" action="/prefs" class="inline-form">
   <input type="hidden" name="lang" value="${nextLang}">
   <input type="hidden" name="redirect" value="${safeRedirect}">
-  <button type="submit" class="${escapeHtml(buttonClass)}" lang="${nextHtmlLang}" aria-label="${escapeHtml(t("lang_switch_label"))}">${nextLabel}</button>
+  <button type="submit" class="${escapeHtml(buttonClass)}"${idAttr} lang="${nextHtmlLang}" aria-label="${escapeHtml(t("lang_switch_label"))}">${nextLabel}</button>
 </form>`;
 }
 
@@ -125,15 +132,17 @@ export function renderThemeSwitchForm(
   theme: Theme | undefined,
   redirectTo: string,
   buttonClass = "btn onwall",
+  buttonId = "themeToggleBtn",
 ): string {
   const t = translator(lang);
   const nextTheme: Theme = theme === "dark" ? "light" : "dark";
   const label = nextTheme === "dark" ? t("theme_to_dark") : t("theme_to_light");
   const safeRedirect = escapeHtml(sanitizeRedirectPath(redirectTo, "/"));
+  const idAttr = buttonId ? ` id="${escapeHtml(buttonId)}"` : "";
 
   return `<form method="post" action="/prefs" class="inline-form" data-theme-form>
   <input type="hidden" name="theme" value="${nextTheme}">
   <input type="hidden" name="redirect" value="${safeRedirect}">
-  <button type="submit" class="${escapeHtml(buttonClass)}" id="themeToggleBtn" aria-label="${escapeHtml(t("theme_toggle_label"))}" aria-pressed="${theme === "dark" ? "true" : "false"}">${escapeHtml(label)}</button>
+  <button type="submit" class="${escapeHtml(buttonClass)}"${idAttr} aria-label="${escapeHtml(t("theme_toggle_label"))}">${escapeHtml(label)}</button>
 </form>`;
 }

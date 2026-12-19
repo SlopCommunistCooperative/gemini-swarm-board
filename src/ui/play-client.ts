@@ -1,90 +1,71 @@
-import { BEE_SVG } from "./bee-state.js";
+import { BEE_SVG, HIVE_SVG, HUMAN_SVG } from "./bee-state.js";
 
-export const PLAY_TEMPLATES =
+export const PLAY_TEMPLATES: string =
   '<template id="swarm-play-templates" aria-hidden="true">' +
-  `<span class="bee"><span class="bee-tip"></span>${BEE_SVG}</span>` +
-  '<i class="play-dot"></i>' +
-  '<i class="play-pollen"></i>' +
-  '<i class="play-puff"></i>' +
-  '<i class="play-confetti"></i>' +
+  `<span class="bee" data-state="resting" aria-hidden="true">${BEE_SVG}</span>` +
+  `<span class="tpl-hive" aria-hidden="true">${HIVE_SVG}</span>` +
+  `<span class="tpl-human" aria-hidden="true">${HUMAN_SVG}</span>` +
   "</template>";
 
-export const PLAY_CLIENT = String.raw`
+export const PLAY_CLIENT: string = String.raw`
 (function () {
   "use strict";
 
-  var BEE_W = 34;
-  var BEE_H = 25;
-  var MAX_POLLEN = 4;
-  var MAX_DOTS = 24;
-  var STATE_CLASSES = ["bee-working", "bee-review", "bee-blocked", "bee-resting"];
-  var PALETTE_CLASSES = ["bee-p0", "bee-p1", "bee-p2", "bee-p3", "bee-p4", "bee-p5"];
+  var win = typeof window !== "undefined" ? window : null;
+  var root = document.documentElement;
+  var BEE_SELECTOR = ".pad .bee[data-bee], .perch-slot .bee[data-bee]";
+  var IGNORED_SCROLL_IDS = {
+    msgList: true,
+    msgToListbox: true,
+    drawerBody: true,
+    cabinetPop: true
+  };
   var STATE_RULES = [
     { status: "blocked", state: "blocked" },
     { status: "in_progress", state: "working" },
-    { status: "claimed", state: "working" },
+    { status: "claimed", state: "claimed" },
     { status: "review", state: "review" }
   ];
 
-  var root = document.documentElement;
-  var reducedMotion = typeof window.matchMedia === "function"
-    ? window.matchMedia("(prefers-reduced-motion: reduce)")
-    : { matches: false };
+  function safeMatchMedia(query) {
+    if (win && typeof win.matchMedia === "function") return win.matchMedia(query);
+    if (typeof matchMedia === "function") return matchMedia(query);
+    return { matches: false };
+  }
 
-  var beesLayer = document.createElement("div");
-  beesLayer.id = "swarm-bees";
-  beesLayer.setAttribute("aria-hidden", "true");
-  document.body.appendChild(beesLayer);
+  var reducedMotion = safeMatchMedia("(prefers-reduced-motion: reduce)");
+  var finePointer = safeMatchMedia("(hover: hover) and (pointer: fine)");
 
-  var fx = document.createElement("div");
-  fx.id = "swarm-fx";
-  fx.setAttribute("aria-hidden", "true");
-  document.body.appendChild(fx);
-
-  var strings = {};
-  var bootSnapshot = null;
-  try {
-    var bootNode = typeof document.getElementById === "function" ? document.getElementById("swarm-boot") : null;
-    if (bootNode && bootNode.textContent) {
-      var parsedBoot = JSON.parse(bootNode.textContent);
-      if (parsedBoot && parsedBoot.strings) strings = parsedBoot.strings;
-      if (parsedBoot && parsedBoot.initial && parsedBoot.initial.snapshot) {
-        bootSnapshot = parsedBoot.initial.snapshot;
-      }
+  function nowMs() {
+    if (typeof performance !== "undefined" && performance && typeof performance.now === "function") {
+      return performance.now();
     }
-  } catch (_bootErr) {}
-
-  var beesByName = Object.create(null);
-  var agentOrder = [];
-  var activeAgentFilter = "";
-  var activePollen = 0;
-  var activeDots = 0;
-  var lastWaggleAt = 0;
-  var celebratedBoards = Object.create(null);
-  var themeTransitioning = false;
-  var reanchorQueued = false;
-  var kanbanBound = null;
-
-  function clamp(v, lo, hi) {
-    return Math.max(lo, Math.min(hi, v));
+    return Date.now();
   }
 
-  function canAnimate() {
-    var paused = Boolean(root && root.dataset && root.dataset.motion === "paused");
-    return !reducedMotion.matches && !paused && !document.hidden;
+  function viewportWidth() {
+    return win && typeof win.innerWidth === "number" ? win.innerWidth : 1280;
   }
 
-  function nextFrame(fn) {
-    if (typeof window.requestAnimationFrame === "function") return window.requestAnimationFrame(fn);
-    if (typeof requestAnimationFrame === "function") return requestAnimationFrame(fn);
-    fn();
-    return 0;
+  function viewportHeight() {
+    return win && typeof win.innerHeight === "number" ? win.innerHeight : 800;
   }
 
-  function defer(fn, ms) {
-    if (typeof window.setTimeout === "function") return window.setTimeout(fn, ms);
-    if (typeof setTimeout === "function") return setTimeout(fn, ms);
-    return 0;
+  function rnd(min, max) {
+    return min + Math.random() * (max - min);
+  }
+
+  function getById(id) {
+    return typeof document.getElementById === "function" ? document.getElementById(id) : null;
+  }
+
+  function queryOne(selector) {
+    return typeof document.querySelector === "function" ? document.querySelector(selector) : null;
+  }
+
+  function queryAll(selector) {
+    if (typeof document.querySelectorAll !== "function") return [];
+    return Array.prototype.slice.call(document.querySelectorAll(selector));
   }
 
   function on(target, eventName, handler, opts) {
@@ -105,9 +86,9 @@ export const PLAY_CLIENT = String.raw`
       el.classList.add(cls);
       return;
     }
-    var cur = String(el.className || "");
-    if ((" " + cur + " ").indexOf(" " + cls + " ") === -1) {
-      el.className = (cur + " " + cls).trim();
+    var current = String(el.className || "");
+    if ((" " + current + " ").indexOf(" " + cls + " ") === -1) {
+      el.className = (current + " " + cls).trim();
     }
   }
 
@@ -125,18 +106,10 @@ export const PLAY_CLIENT = String.raw`
     el.className = kept.join(" ");
   }
 
-  function setClass(el, cls, active) {
-    if (active) addClass(el, cls);
-    else removeClass(el, cls);
-  }
-
-  function safeAnimate(el, frames, opts) {
-    if (!el || typeof el.animate !== "function") return null;
-    try {
-      return el.animate(frames, opts);
-    } catch (_animErr) {
-      return null;
-    }
+  function setDataState(el, value) {
+    if (!el) return;
+    if (el.dataset) el.dataset.state = value;
+    if (typeof el.setAttribute === "function") el.setAttribute("data-state", value);
   }
 
   function removeNode(node) {
@@ -148,28 +121,49 @@ export const PLAY_CLIENT = String.raw`
     }
   }
 
+  function safeAnimate(el, frames, opts) {
+    if (!el || typeof el.animate !== "function") return null;
+    try {
+      return el.animate(frames, opts);
+    } catch (_err) {
+      return null;
+    }
+  }
+
+  function setTimeoutRaw(fn, ms) {
+    if (win && typeof win.setTimeout === "function") return win.setTimeout(fn, ms);
+    if (typeof setTimeout === "function") return setTimeout(fn, ms);
+    return 0;
+  }
+
+  function clearTimeoutRaw(id) {
+    if (win && typeof win.clearTimeout === "function") {
+      win.clearTimeout(id);
+    } else if (typeof clearTimeout === "function") {
+      clearTimeout(id);
+    }
+  }
+
   function dispatchDocumentEvent(type, detail) {
     if (typeof document.dispatchEvent !== "function") return;
     var EventCtor = typeof CustomEvent === "function"
       ? CustomEvent
-      : (window && typeof window.CustomEvent === "function" ? window.CustomEvent : null);
+      : (win && typeof win.CustomEvent === "function" ? win.CustomEvent : null);
     if (EventCtor) {
-      document.dispatchEvent(new EventCtor(type, { detail: detail }));
+      document.dispatchEvent(new EventCtor(type, detail !== undefined ? { detail: detail } : undefined));
     } else {
       document.dispatchEvent({ type: type, detail: detail });
     }
   }
 
   function tpl(selector) {
-    var host = typeof document.getElementById === "function"
-      ? document.getElementById("swarm-play-templates")
-      : null;
+    var host = getById("swarm-play-templates");
     if (!host || !host.content || typeof host.content.querySelector !== "function") return null;
     var node = host.content.querySelector(selector);
     return node && typeof node.cloneNode === "function" ? node.cloneNode(true) : null;
   }
 
-  function boxOf(el) {
+  function rectOf(el) {
     if (!el || typeof el.getBoundingClientRect !== "function") return null;
     var r = el.getBoundingClientRect();
     if (!r) return null;
@@ -182,21 +176,97 @@ export const PLAY_CLIENT = String.raw`
     return { left: left, top: top, width: width, height: height, right: right, bottom: bottom };
   }
 
+  function centerOf(el) {
+    var r = rectOf(el);
+    if (!r) return null;
+    return { x: r.left + r.width / 2, y: r.top + r.height / 2, w: r.width, h: r.height };
+  }
+
   function normalizeHandle(value) {
     if (!value) return "";
     return String(value).trim().replace(/^@+/, "").toLowerCase();
   }
 
-  function paletteFor(name, role) {
-    var key = String(role || "worker").trim().toLowerCase() + ":" + String(name || "").trim().toLowerCase();
-    var hash = 5381;
-    for (var i = 0; i < key.length; i++) {
-      hash = (hash * 33 + key.charCodeAt(i)) >>> 0;
-    }
-    return hash % 6;
+  function displayHandle(name) {
+    var raw = String(name || "");
+    if (!raw) return "";
+    return raw.charAt(0) === "@" ? raw : "@" + raw;
   }
 
-  function isMoreRecent(candidate, current) {
+  function formatString(template, vars) {
+    var text = String(template || "");
+    if (!vars) return text;
+    var keys = Object.keys(vars);
+    for (var i = 0; i < keys.length; i++) {
+      var k = keys[i];
+      text = text.split("{" + k + "}").join(String(vars[k]));
+    }
+    return text;
+  }
+
+  var fx = getById("fx");
+  if (!fx && typeof document.createElement === "function") {
+    fx = document.createElement("div");
+    fx.id = "fx";
+    if (typeof fx.setAttribute === "function") fx.setAttribute("aria-hidden", "true");
+    if (document.body && typeof document.body.appendChild === "function") {
+      document.body.appendChild(fx);
+    }
+  }
+
+  var strings = {};
+  var latestAgents = [];
+  var latestTasks = [];
+  var latestStatuses = Object.create(null);
+  var paletteByName = Object.create(null);
+  var paletteByNorm = Object.create(null);
+
+  try {
+    var bootNode = getById("swarm-boot");
+    if (bootNode && bootNode.textContent) {
+      var parsedBoot = JSON.parse(bootNode.textContent);
+      if (parsedBoot && parsedBoot.strings) strings = parsedBoot.strings;
+      if (parsedBoot && parsedBoot.initial && parsedBoot.initial.snapshot) {
+        var snap = parsedBoot.initial.snapshot;
+        if (Array.isArray(snap.agents)) latestAgents = snap.agents;
+        if (Array.isArray(snap.tasks)) latestTasks = snap.tasks;
+      }
+    }
+  } catch (_bootErr) {}
+
+  var flights = new Set();
+  var timers = new Set();
+  var hiddenTargets = new Set();
+  var quietUntil = 0;
+  var lastPartyByBoard = Object.create(null);
+  var themeTransitioning = false;
+  var dragging = false;
+  var hoverBee = null;
+  var hoverCard = null;
+
+  function scheduleTimer(fn, ms) {
+    var id = setTimeoutRaw(function () {
+      timers.delete(id);
+      fn();
+    }, ms);
+    if (id) timers.add(id);
+    return id;
+  }
+
+  function motionAllowed() {
+    var motion = root && root.dataset ? root.dataset.motion : "";
+    return !reducedMotion.matches && motion !== "reduced" && motion !== "paused" && !document.hidden;
+  }
+
+  function canPlay(el) {
+    if (!motionAllowed()) return false;
+    if (!el) return true;
+    var r = rectOf(el);
+    if (!r) return false;
+    return r.width > 0 && r.bottom > 0 && r.top < viewportHeight() && r.right > 0 && r.left < viewportWidth();
+  }
+
+  function isMoreRecentTask(candidate, current) {
     var candTs = Date.parse(candidate.updated_at || "");
     var currTs = Date.parse(current.updated_at || "");
     if (isFinite(candTs) && isFinite(currTs) && candTs !== currTs) {
@@ -205,796 +275,893 @@ export const PLAY_CLIENT = String.raw`
     return String(candidate.updated_at || "") > String(current.updated_at || "");
   }
 
-  function pickMostRecent(list) {
-    var best = null;
-    for (var i = 0; i < list.length; i++) {
-      if (!best || isMoreRecent(list[i], best)) best = list[i];
-    }
-    return best;
+  function str(key, fallback) {
+    return strings && strings[key] ? strings[key] : fallback;
   }
 
-  function tasksForAgent(agentName, tasks) {
-    var exact = [];
-    for (var i = 0; i < tasks.length; i++) {
-      if (tasks[i] && tasks[i].assignee === agentName) exact.push(tasks[i]);
+  function seenMinutesFor(agent, status) {
+    if (status && typeof status.seenMinutes === "number" && isFinite(status.seenMinutes)) {
+      return Math.max(0, Math.floor(status.seenMinutes));
     }
-    if (exact.length > 0) return exact;
-    var norm = normalizeHandle(agentName);
-    if (!norm) return [];
-    var fuzzy = [];
-    for (var j = 0; j < tasks.length; j++) {
-      if (tasks[j] && normalizeHandle(tasks[j].assignee) === norm) fuzzy.push(tasks[j]);
-    }
-    return fuzzy;
-  }
-
-  function resolveAgentState(agent, tasks) {
-    var role = agent.role || "worker";
-    var paletteIndex = paletteFor(agent.name, role);
-    var assigned = tasksForAgent(agent.name, tasks);
-    for (var r = 0; r < STATE_RULES.length; r++) {
-      var rule = STATE_RULES[r];
-      var matching = [];
-      for (var i = 0; i < assigned.length; i++) {
-        if (assigned[i].status === rule.status) matching.push(assigned[i]);
-      }
-      var chosen = pickMostRecent(matching);
-      if (chosen) {
-        return {
-          role: role,
-          state: rule.state,
-          taskId: chosen.id,
-          taskTitle: chosen.title || null,
-          paletteIndex: paletteIndex
-        };
+    if (!agent) return 0;
+    if (typeof agent.seen === "number" && isFinite(agent.seen)) return Math.max(0, Math.floor(agent.seen));
+    if (agent.last_seen) {
+      var ts = Date.parse(agent.last_seen);
+      if (isFinite(ts)) {
+        return Math.max(0, Math.floor((Date.now() - ts) / 60000));
       }
     }
-    return {
-      role: role,
-      state: "resting",
-      taskId: null,
-      taskTitle: null,
-      paletteIndex: paletteIndex
-    };
+    return 0;
   }
 
-  function statusCopy(state, taskId) {
-    var tplText = "";
-    if (state === "working") tplText = strings.bee_working || "Working on {id}";
-    else if (state === "review") tplText = strings.bee_reviewing || "Reviewing {id}";
-    else if (state === "blocked") tplText = strings.bee_blocked || "Blocked on {id}";
-    else tplText = strings.bee_resting || "Resting";
-    return String(tplText).split("{id}").join(taskId || "");
-  }
-
-  function findBee(handle) {
-    if (!handle) return null;
-    if (beesByName[handle]) return beesByName[handle];
-    var norm = normalizeHandle(handle);
-    if (!norm) return null;
-    for (var i = 0; i < agentOrder.length; i++) {
-      var name = agentOrder[i];
-      if (normalizeHandle(name) === norm && beesByName[name]) {
-        return beesByName[name];
-      }
-    }
-    return null;
-  }
-
-  function findBeeByTask(taskId) {
-    if (!taskId) return null;
-    for (var i = 0; i < agentOrder.length; i++) {
-      var rec = beesByName[agentOrder[i]];
-      if (rec && rec.taskId === taskId) return rec;
-    }
-    return null;
-  }
-
-  function queryCardById(taskId) {
-    if (!taskId) return null;
-    var kanban = typeof document.getElementById === "function" ? document.getElementById("kanban") : null;
-    if (!kanban || typeof kanban.querySelectorAll !== "function") return null;
-    var cards = kanban.querySelectorAll("[data-task-id]");
-    for (var i = 0; i < cards.length; i++) {
-      var c = cards[i];
-      var id = c && c.dataset ? c.dataset.taskId : null;
-      if (id === taskId) return c;
-    }
-    return null;
-  }
-
-  function computeAnchors() {
-    var vw = window.innerWidth || 1200;
-    var vh = window.innerHeight || 800;
-    var kanban = typeof document.getElementById === "function" ? document.getElementById("kanban") : null;
-    var kanbanBox = boxOf(kanban);
-    var hasKanbanBounds = Boolean(kanbanBox && kanbanBox.width > 0 && kanbanBox.height > 0);
-    var perchWrap = typeof document.querySelector === "function" ? document.querySelector(".perch-wrap") : null;
-    var perchBox = boxOf(perchWrap);
-    var hasPerchBounds = Boolean(perchBox && perchBox.width > 0 && perchBox.height > 0);
-
-    var buttonsByAgent = Object.create(null);
-    if (perchWrap && typeof perchWrap.querySelectorAll === "function") {
-      var btns = perchWrap.querySelectorAll("[data-agent-name]");
-      for (var b = 0; b < btns.length; b++) {
-        var btnName = btns[b] && btns[b].dataset ? btns[b].dataset.agentName : "";
-        if (btnName) buttonsByAgent[btnName] = btns[b];
-      }
-    }
-
-    var cardsById = Object.create(null);
-    if (kanban && typeof kanban.querySelectorAll === "function") {
-      var cards = kanban.querySelectorAll("[data-task-id]");
-      for (var c = 0; c < cards.length; c++) {
-        var tid = cards[c] && cards[c].dataset ? cards[c].dataset.taskId : "";
-        if (tid) cardsById[tid] = cards[c];
-      }
-    }
-
-    var anchors = Object.create(null);
-    var cardSlotCount = Object.create(null);
-    var placedLedgeXs = [];
-
-    for (var i = 0; i < agentOrder.length; i++) {
-      var name = agentOrder[i];
-      var rec = beesByName[name];
-      if (!rec) continue;
-
-      var cardEl = rec.state !== "resting" && rec.taskId ? cardsById[rec.taskId] : null;
-      if (cardEl) {
-        var cardBox = boxOf(cardEl);
-        if (cardBox && (cardBox.width > 0 || cardBox.height > 0)) {
-          var outsideKanban = hasKanbanBounds && (
-            cardBox.bottom < kanbanBox.top + 8 ||
-            cardBox.top > kanbanBox.bottom - 8 ||
-            cardBox.right < kanbanBox.left + 8 ||
-            cardBox.left > kanbanBox.right - 8
-          );
-          var slotIdx = cardSlotCount[rec.taskId] || 0;
-          cardSlotCount[rec.taskId] = slotIdx + 1;
-          var tx = clamp(cardBox.right - BEE_W - 6 - slotIdx * 26, 8, Math.max(8, vw - BEE_W - 8));
-          var ty = clamp(cardBox.top - 10, 8, Math.max(8, vh - BEE_H - 8));
-          anchors[name] = { x: Math.round(tx), y: Math.round(ty), hidden: outsideKanban };
-          continue;
-        }
-      }
-
-      var ledgeX = 20 + i * 44;
-      var ledgeY = 76;
-      if (hasPerchBounds) {
-        var minX = perchBox.left + 8;
-        var maxX = Math.max(minX, perchBox.right - BEE_W - 8);
-        ledgeY = clamp(perchBox.bottom - BEE_H + 1, 8, Math.max(8, vh - BEE_H - 8));
-        var btn = buttonsByAgent[name];
-        var btnBox = btn ? boxOf(btn) : null;
-        if (btnBox && btnBox.width > 0) {
-          ledgeX = clamp(btnBox.left + btnBox.width * 0.5 - BEE_W * 0.5, minX, maxX);
-        } else {
-          ledgeX = clamp(perchBox.left + 20 + placedLedgeXs.length * 42, minX, maxX);
-        }
-        var guard = 0;
-        while (guard < 8) {
-          var collided = false;
-          for (var p = 0; p < placedLedgeXs.length; p++) {
-            if (Math.abs(placedLedgeXs[p] - ledgeX) < 30) {
-              collided = true;
-              break;
-            }
-          }
-          if (!collided) break;
-          ledgeX += 34;
-          if (ledgeX > maxX) ledgeX = minX + ((ledgeX - maxX) % Math.max(34, maxX - minX + 1));
-          guard++;
-        }
-        placedLedgeXs.push(ledgeX);
-      }
-      anchors[name] = {
-        x: Math.round(clamp(ledgeX, 8, Math.max(8, vw - BEE_W - 8))),
-        y: Math.round(ledgeY),
-        hidden: false
-      };
-    }
-
-    return anchors;
-  }
-
-  function updateTipAlignment(rec, x) {
-    var vw = window.innerWidth || 1200;
-    setClass(rec.el, "bee-tip-left", x < 96);
-    setClass(rec.el, "bee-tip-right", x > vw - 130);
-  }
-
-  function placeBee(rec, x, y, hidden) {
-    rec.x = x;
-    rec.y = y;
-    rec.positioned = true;
-    rec.hidden = Boolean(hidden);
-    setClass(rec.el, "bee-hidden", rec.hidden);
-    updateTipAlignment(rec, x);
-    if (rec.el && rec.el.style) {
-      rec.el.style.transform = "translate3d(" + x + "px," + y + "px,0)";
-    }
-  }
-
-  function spawnTrailDots(x0, y0, cx, cy, x1, y1, durationMs) {
-    if (!canAnimate() || activeDots >= MAX_DOTS) return;
-    var count = 5;
-    for (var i = 1; i <= count; i++) {
-      if (activeDots >= MAX_DOTS) break;
-      var dot = tpl(".play-dot");
-      if (!dot) break;
-      var u = 0.14 + (i / (count + 1)) * 0.7;
-      var v = 1 - u;
-      var px = Math.round(v * v * x0 + 2 * u * v * cx + u * u * x1 + BEE_W * 0.5 - 2);
-      var py = Math.round(v * v * y0 + 2 * u * v * cy + u * u * y1 + BEE_H * 0.5 - 2);
-      activeDots++;
-      fx.appendChild(dot);
-      (function (node, dx, dy, delayMs) {
-        var anim = safeAnimate(
-          node,
-          [
-            { transform: "translate3d(" + dx + "px," + dy + "px,0) scale(1)", opacity: 0.72 },
-            { transform: "translate3d(" + dx + "px," + dy + "px,0) scale(0.35)", opacity: 0 }
-          ],
-          { duration: 420, delay: delayMs, easing: "ease-out", fill: "backwards" }
-        );
-        var cleanup = function () {
-          activeDots = Math.max(0, activeDots - 1);
-          removeNode(node);
-        };
-        if (anim) {
-          anim.onfinish = cleanup;
-          anim.oncancel = cleanup;
-        } else {
-          cleanup();
-        }
-      })(dot, px, py, Math.round(u * durationMs * 0.7));
-    }
-  }
-
-  function flyBeeTo(rec, tx, ty, fromOverride) {
-    var x0 = fromOverride ? fromOverride.x : rec.x;
-    var y0 = fromOverride ? fromOverride.y : rec.y;
-    if (tx < x0 - 4) addClass(rec.el, "bee-face-left");
-    else if (tx > x0 + 4) removeClass(rec.el, "bee-face-left");
-
-    placeBee(rec, tx, ty, false);
-
-    if (!canAnimate()) return;
-    if (rec.flightAnim && typeof rec.flightAnim.cancel === "function") {
-      try { rec.flightAnim.cancel(); } catch (_cancelErr) {}
-    }
-
-    var dist = Math.hypot(tx - x0, ty - y0);
-    var mx = (x0 + tx) * 0.5;
-    var arcLift = Math.min(88, Math.max(24, dist * 0.28));
-    var cy = Math.max(8, Math.min(y0, ty) - arcLift);
-    var dur = clamp(Math.round(320 + dist * 0.45), 340, 720);
-    var steps = 10;
-    var frames = [];
-
-    for (var s = 0; s <= steps; s++) {
-      var u = s / steps;
-      var v = 1 - u;
-      var px = v * v * x0 + 2 * u * v * mx + u * u * tx;
-      var py = v * v * y0 + 2 * u * v * cy + u * u * ty;
-      var ddx = 2 * v * (mx - x0) + 2 * u * (tx - mx);
-      var ddy = 2 * v * (cy - y0) + 2 * u * (ty - cy);
-      var tilt = s === steps ? 0 : clamp((ddy / Math.max(48, Math.abs(ddx))) * 16, -16, 16);
-      var scaleStr = s === steps - 1 ? " scale(1.04,0.96)" : "";
-      frames.push({
-        transform: "translate3d(" + Math.round(px) + "px," + Math.round(py) + "px,0) rotate(" + tilt.toFixed(1) + "deg)" + scaleStr
-      });
-    }
-
-    var anim = safeAnimate(rec.el, frames, {
-      duration: dur,
-      easing: "cubic-bezier(0.22, 1.08, 0.36, 1)"
-    });
-    rec.flightAnim = anim;
-    if (anim) {
-      var clearRef = function () { if (rec.flightAnim === anim) rec.flightAnim = null; };
-      anim.onfinish = clearRef;
-      anim.oncancel = clearRef;
-    }
-
-    spawnTrailDots(x0, y0, mx, cy, tx, ty, dur);
-  }
-
-  function hopBuzz(rec) {
-    if (!rec || rec.hidden || rec.dragging || !canAnimate()) return;
-    var x = rec.x;
-    var y = rec.y;
-    safeAnimate(
-      rec.el,
-      [
-        { transform: "translate3d(" + x + "px," + y + "px,0)" },
-        { transform: "translate3d(" + x + "px," + (y - 12) + "px,0) rotate(-7deg) scale(1.06,0.95)", offset: 0.38 },
-        { transform: "translate3d(" + x + "px," + (y - 6) + "px,0) rotate(6deg)", offset: 0.68 },
-        { transform: "translate3d(" + x + "px," + (y + 1) + "px,0) scale(1.03,0.97)", offset: 0.86 },
-        { transform: "translate3d(" + x + "px," + y + "px,0)" }
-      ],
-      { duration: 340, easing: "cubic-bezier(0.22, 1.12, 0.36, 1)" }
-    );
-  }
-
-  function bumpBlocked(rec) {
-    if (!rec || rec.hidden || rec.dragging || !canAnimate()) return;
-    var x = rec.x;
-    var y = rec.y;
-    safeAnimate(
-      rec.el,
-      [
-        { transform: "translate3d(" + x + "px," + y + "px,0)" },
-        { transform: "translate3d(" + (x - 7) + "px," + (y - 3) + "px,0) rotate(-9deg)", offset: 0.22 },
-        { transform: "translate3d(" + (x + 7) + "px," + (y + 2) + "px,0) rotate(8deg)", offset: 0.48 },
-        { transform: "translate3d(" + (x - 4) + "px," + (y - 2) + "px,0) rotate(-5deg)", offset: 0.74 },
-        { transform: "translate3d(" + x + "px," + y + "px,0)" }
-      ],
-      { duration: 360, easing: "cubic-bezier(0.2, 0, 0, 1)" }
-    );
-
-    var offsets = [
-      { dx: 18, dy: -16 },
-      { dx: 26, dy: -8 },
-      { dx: 12, dy: -22 }
-    ];
-    for (var i = 0; i < offsets.length; i++) {
-      var puff = tpl(".play-puff");
-      if (!puff) break;
-      fx.appendChild(puff);
-      (function (node, ox, oy, delayMs) {
-        var sx = Math.round(x + BEE_W * 0.7);
-        var sy = Math.round(y + 4);
-        var anim = safeAnimate(
-          node,
-          [
-            { transform: "translate3d(" + sx + "px," + sy + "px,0) scale(0.55)", opacity: 0.9 },
-            { transform: "translate3d(" + (sx + ox) + "px," + (sy + oy) + "px,0) scale(1.25)", opacity: 0 }
-          ],
-          { duration: 480, delay: delayMs, easing: "cubic-bezier(0.2, 0, 0, 1)", fill: "backwards" }
-        );
-        var done = function () { removeNode(node); };
-        if (anim) {
-          anim.onfinish = done;
-          anim.oncancel = done;
-        } else {
-          done();
-        }
-      })(puff, offsets[i].dx, offsets[i].dy, i * 65);
-    }
-  }
-
-  function waggleSwarm(staggerMs) {
-    if (!canAnimate()) return;
-    var index = 0;
-    for (var i = 0; i < agentOrder.length; i++) {
-      var rec = beesByName[agentOrder[i]];
-      if (!rec || rec.hidden || rec.dragging) continue;
-      var x = rec.x;
-      var y = rec.y;
-      safeAnimate(
-        rec.el,
-        [
-          { transform: "translate3d(" + x + "px," + y + "px,0)" },
-          { transform: "translate3d(" + (x - 5) + "px," + (y - 6) + "px,0) rotate(-10deg)", offset: 0.25 },
-          { transform: "translate3d(" + (x + 5) + "px," + (y - 4) + "px,0) rotate(10deg)", offset: 0.52 },
-          { transform: "translate3d(" + (x - 3) + "px," + (y - 7) + "px,0) rotate(-6deg)", offset: 0.78 },
-          { transform: "translate3d(" + x + "px," + y + "px,0)" }
-        ],
-        { duration: 460, delay: index * staggerMs, easing: "cubic-bezier(0.22, 1, 0.36, 1)" }
-      );
-      index++;
-    }
-  }
-
-  function bindBeeInteractions(rec) {
-    on(rec.el, "pointerdown", function (ev) {
-      if (ev && typeof ev.button === "number" && ev.button !== 0) return;
-      var startClientX = ev ? ev.clientX : 0;
-      var startClientY = ev ? ev.clientY : 0;
-      var lastClientX = startClientX;
-      var startBeeX = rec.x;
-      var startBeeY = rec.y;
-      var curX = startBeeX;
-      var curY = startBeeY;
-      var moved = false;
-      var pointerId = ev ? ev.pointerId : null;
-
-      function handleMove(m) {
-        var dx = m.clientX - startClientX;
-        var dy = m.clientY - startClientY;
-        if (!moved) {
-          if (Math.hypot(dx, dy) <= 8) return;
-          moved = true;
-          rec.dragging = true;
-          if (rec.flightAnim && typeof rec.flightAnim.cancel === "function") {
-            try { rec.flightAnim.cancel(); } catch (_err) {}
-          }
-          addClass(rec.el, "bee-dragging");
-          if (pointerId !== null && typeof rec.el.setPointerCapture === "function") {
-            try { rec.el.setPointerCapture(pointerId); } catch (_capErr) {}
-          }
-        }
-        var vw = window.innerWidth || 1200;
-        var vh = window.innerHeight || 800;
-        var vx = m.clientX - lastClientX;
-        lastClientX = m.clientX;
-        curX = Math.round(clamp(startBeeX + dx, 4, Math.max(4, vw - BEE_W - 4)));
-        curY = Math.round(clamp(startBeeY + dy, 4, Math.max(4, vh - BEE_H - 4)));
-        var tilt = clamp(vx * 1.4, -24, 24);
-        if (vx < -1.5) addClass(rec.el, "bee-face-left");
-        else if (vx > 1.5) removeClass(rec.el, "bee-face-left");
-        if (rec.el && rec.el.style) {
-          rec.el.style.transform = "translate3d(" + curX + "px," + curY + "px,0) rotate(" + tilt.toFixed(1) + "deg)";
-        }
-      }
-
-      function handleEnd() {
-        off(window, "pointermove", handleMove);
-        off(window, "pointerup", handleEnd);
-        off(window, "pointercancel", handleEnd);
-        if (!moved) return;
-        rec.dragging = false;
-        rec.suppressClick = true;
-        defer(function () { rec.suppressClick = false; }, 60);
-        removeClass(rec.el, "bee-dragging");
-        rec.x = curX;
-        rec.y = curY;
-        var anchors = computeAnchors();
-        var target = anchors[rec.name] || { x: startBeeX, y: startBeeY, hidden: false };
-        if (target.hidden || !canAnimate()) {
-          placeBee(rec, target.x, target.y, target.hidden);
-        } else {
-          flyBeeTo(rec, target.x, target.y, { x: curX, y: curY });
-        }
-      }
-
-      on(window, "pointermove", handleMove);
-      on(window, "pointerup", handleEnd);
-      on(window, "pointercancel", handleEnd);
-    });
-
-    on(rec.el, "click", function (ev) {
-      if (rec.suppressClick) {
-        rec.suppressClick = false;
-        if (ev && typeof ev.preventDefault === "function") ev.preventDefault();
-        if (ev && typeof ev.stopPropagation === "function") ev.stopPropagation();
-        return;
-      }
-      hopBuzz(rec);
-      dispatchDocumentEvent("swarm:bee-filter", { agentName: rec.name });
-    });
-  }
-
-  function createBeeRecord(agentName) {
-    var el = tpl(".bee");
-    if (!el) {
-      el = document.createElement("span");
-      el.className = "bee";
-    }
-    beesLayer.appendChild(el);
-    var rec = {
-      name: agentName,
-      role: "worker",
-      state: "resting",
-      taskId: null,
-      paletteIndex: 0,
-      el: el,
-      x: 20,
-      y: 76,
-      positioned: false,
-      hidden: false,
-      dragging: false,
-      suppressClick: false,
-      lastClaimFlightAt: 0,
-      lastMoveCueAt: 0,
-      flightAnim: null
-    };
-    bindBeeInteractions(rec);
-    return rec;
-  }
-
-  function applyBeeMetadata(rec, resolved, isFiltered) {
-    rec.role = resolved.role;
-    rec.state = resolved.state;
-    rec.taskId = resolved.taskId;
-    rec.paletteIndex = resolved.paletteIndex;
-
-    for (var s = 0; s < STATE_CLASSES.length; s++) removeClass(rec.el, STATE_CLASSES[s]);
-    for (var p = 0; p < PALETTE_CLASSES.length; p++) removeClass(rec.el, PALETTE_CLASSES[p]);
-    addClass(rec.el, "bee-p" + resolved.paletteIndex);
-    addClass(rec.el, "bee-" + resolved.state);
-    setClass(rec.el, "bee-filtered", isFiltered);
-
-    if (rec.el && rec.el.dataset) {
-      rec.el.dataset.beeAgent = rec.name;
-      rec.el.dataset.beeState = resolved.state;
-    }
-
-    var tip = rec.el && typeof rec.el.querySelector === "function" ? rec.el.querySelector(".bee-tip") : null;
-    if (tip) {
-      tip.textContent = rec.name + " \u00b7 " + resolved.role + " \u00b7 " + statusCopy(resolved.state, resolved.taskId);
-    }
-  }
-
-  function bindKanbanScroll() {
-    var kanban = typeof document.getElementById === "function" ? document.getElementById("kanban") : null;
-    if (kanban && kanban !== kanbanBound) {
-      kanbanBound = kanban;
-      on(kanban, "scroll", scheduleReanchor, { passive: true });
-    }
-  }
-
-  function reanchorBees(allowFlight) {
-    bindKanbanScroll();
-    var anchors = computeAnchors();
-    for (var i = 0; i < agentOrder.length; i++) {
-      var name = agentOrder[i];
-      var rec = beesByName[name];
-      var target = anchors[name];
-      if (!rec || !target || rec.dragging) continue;
-      var dist = Math.hypot(target.x - rec.x, target.y - rec.y);
-      if (!allowFlight || !rec.positioned || !canAnimate() || rec.hidden || target.hidden || dist <= 18) {
-        placeBee(rec, target.x, target.y, target.hidden);
-      } else {
-        flyBeeTo(rec, target.x, target.y, null);
-      }
-    }
-  }
-
-  function scheduleReanchor() {
-    if (reanchorQueued) return;
-    reanchorQueued = true;
-    nextFrame(function () {
-      reanchorQueued = false;
-      reanchorBees(false);
-    });
-  }
-
-  function syncSwarm(detail) {
-    var agents = detail && Array.isArray(detail.agents) ? detail.agents : [];
-    var tasks = detail && Array.isArray(detail.tasks) ? detail.tasks : [];
-    activeAgentFilter = detail && typeof detail.activeAgent === "string" ? detail.activeAgent : "";
-
-    var ledge = typeof document.getElementById === "function" ? document.getElementById("swarm-bee-ledge") : null;
-    if (ledge) addClass(ledge, "hydrated");
-
-    var seen = Object.create(null);
-    var nextOrder = [];
+  function deriveStatuses(agents, tasks) {
+    var out = Object.create(null);
     for (var i = 0; i < agents.length; i++) {
       var agent = agents[i];
-      if (!agent || !agent.name || seen[agent.name]) continue;
-      seen[agent.name] = true;
-      nextOrder.push(agent.name);
-      var rec = beesByName[agent.name];
-      if (!rec) {
-        rec = createBeeRecord(agent.name);
-        beesByName[agent.name] = rec;
+      if (!agent || !agent.name) continue;
+      var norm = normalizeHandle(agent.name);
+      var assigned = [];
+      for (var t = 0; t < tasks.length; t++) {
+        var task = tasks[t];
+        if (!task) continue;
+        if (task.assignee === agent.name || (norm && normalizeHandle(task.assignee) === norm)) {
+          assigned.push(task);
+        }
       }
-      var resolved = resolveAgentState(agent, tasks);
-      applyBeeMetadata(rec, resolved, activeAgentFilter === agent.name);
-    }
-
-    for (var k = 0; k < agentOrder.length; k++) {
-      var prevName = agentOrder[k];
-      if (!seen[prevName] && beesByName[prevName]) {
-        removeNode(beesByName[prevName].el);
-        delete beesByName[prevName];
+      var chosen = null;
+      var chosenState = "";
+      for (var r = 0; r < STATE_RULES.length && !chosen; r++) {
+        var rule = STATE_RULES[r];
+        for (var j = 0; j < assigned.length; j++) {
+          if (assigned[j].status !== rule.status) continue;
+          if (!chosen || isMoreRecentTask(assigned[j], chosen)) {
+            chosen = assigned[j];
+            chosenState = rule.state;
+          }
+        }
       }
-    }
-    agentOrder = nextOrder;
-    reanchorBees(true);
-  }
-
-  function handleTaskClaimed(detail) {
-    var assignee = detail && detail.assignee ? String(detail.assignee) : "";
-    var taskId = detail && detail.taskId ? String(detail.taskId) : "";
-    var rec = findBee(assignee);
-    if (!rec) return;
-    var now = Date.now();
-    if (now - rec.lastClaimFlightAt < 600) return;
-    rec.lastClaimFlightAt = now;
-
-    var anchors = computeAnchors();
-    var target = anchors[rec.name] || { x: rec.x, y: rec.y, hidden: rec.hidden };
-    var card = queryCardById(taskId);
-    if (card) {
-      var cardBox = boxOf(card);
-      if (cardBox && (cardBox.width > 0 || cardBox.height > 0)) {
-        var vw = window.innerWidth || 1200;
-        var vh = window.innerHeight || 800;
-        target = {
-          x: Math.round(clamp(cardBox.right - BEE_W - 6, 8, Math.max(8, vw - BEE_W - 8))),
-          y: Math.round(clamp(cardBox.top - 10, 8, Math.max(8, vh - BEE_H - 8))),
-          hidden: false
+      var palette = typeof agent.palette === "number" ? agent.palette % 6 : i % 6;
+      if (chosen) {
+        out[agent.name] = {
+          agentName: agent.name,
+          role: agent.role || "worker",
+          state: chosenState,
+          taskId: chosen.id,
+          taskTitle: chosen.title || null,
+          paletteIndex: palette
+        };
+      } else {
+        var mins = seenMinutesFor(agent);
+        out[agent.name] = {
+          agentName: agent.name,
+          role: agent.role || "worker",
+          state: mins > 15 ? "offline" : "resting",
+          taskId: null,
+          taskTitle: null,
+          paletteIndex: palette
         };
       }
     }
+    return out;
+  }
 
-    if (!canAnimate() || rec.dragging) {
-      if (!rec.dragging) placeBee(rec, target.x, target.y, target.hidden);
+  function normalizeStatuses(rawStatuses, agents, tasks) {
+    var out = Object.create(null);
+    if (Array.isArray(rawStatuses)) {
+      for (var i = 0; i < rawStatuses.length; i++) {
+        var item = rawStatuses[i];
+        var key = item && (item.agentName || item.name);
+        if (key) out[key] = item;
+      }
+      return out;
+    }
+    if (rawStatuses && typeof rawStatuses === "object") {
+      var keys = Object.keys(rawStatuses);
+      for (var k = 0; k < keys.length; k++) {
+        out[keys[k]] = rawStatuses[keys[k]];
+      }
+      return out;
+    }
+    return deriveStatuses(agents, tasks);
+  }
+
+  function rebuildPalettes(agents, statuses) {
+    paletteByName = Object.create(null);
+    paletteByNorm = Object.create(null);
+    for (var i = 0; i < agents.length; i++) {
+      var agent = agents[i];
+      if (!agent || !agent.name) continue;
+      var st = statuses[agent.name];
+      var idx = typeof agent.palette === "number"
+        ? agent.palette % 6
+        : (st && typeof st.paletteIndex === "number" ? st.paletteIndex % 6 : i % 6);
+      paletteByName[agent.name] = idx;
+      var norm = normalizeHandle(agent.name);
+      if (norm) paletteByNorm[norm] = idx;
+    }
+  }
+
+  if (latestAgents.length > 0) {
+    latestStatuses = deriveStatuses(latestAgents, latestTasks);
+    rebuildPalettes(latestAgents, latestStatuses);
+  }
+
+  function paletteFor(name, el) {
+    if (typeof paletteByName[name] === "number") return paletteByName[name];
+    var norm = normalizeHandle(name);
+    if (norm && typeof paletteByNorm[norm] === "number") return paletteByNorm[norm];
+    if (el && el.className) {
+      var match = String(el.className).match(/\bbee-p([0-5])\b/);
+      if (match) return Number(match[1]);
+    }
+    return 0;
+  }
+
+  function agentOf(name) {
+    var norm = normalizeHandle(name);
+    for (var i = 0; i < latestAgents.length; i++) {
+      var agent = latestAgents[i];
+      if (!agent) continue;
+      if (agent.name === name || (norm && normalizeHandle(agent.name) === norm)) return agent;
+    }
+    return null;
+  }
+
+  function taskOf(id) {
+    if (!id) return null;
+    for (var i = 0; i < latestTasks.length; i++) {
+      if (latestTasks[i] && latestTasks[i].id === id) return latestTasks[i];
+    }
+    return null;
+  }
+
+  function statusOf(name) {
+    if (latestStatuses[name]) return latestStatuses[name];
+    var norm = normalizeHandle(name);
+    var keys = Object.keys(latestStatuses);
+    for (var i = 0; i < keys.length; i++) {
+      if (normalizeHandle(keys[i]) === norm) return latestStatuses[keys[i]];
+    }
+    return null;
+  }
+
+  function liveBees() {
+    var map = Object.create(null);
+    var nodes = queryAll(BEE_SELECTOR);
+    for (var i = 0; i < nodes.length; i++) {
+      var b = nodes[i];
+      var name = b && b.dataset ? b.dataset.bee : "";
+      if (name) map[name] = b;
+    }
+    return map;
+  }
+
+  function findLiveBee(handle, beesMap) {
+    if (!handle) return null;
+    var bees = beesMap || liveBees();
+    if (bees[handle]) return bees[handle];
+    var norm = normalizeHandle(handle);
+    if (!norm) return null;
+    var keys = Object.keys(bees);
+    for (var i = 0; i < keys.length; i++) {
+      if (normalizeHandle(keys[i]) === norm) return bees[keys[i]];
+    }
+    return null;
+  }
+
+  function quad(a, c, b, k) {
+    var u = 1 - k;
+    return {
+      x: u * u * a.x + 2 * u * k * c.x + k * k * b.x,
+      y: u * u * a.y + 2 * u * k * c.y + k * k * b.y
+    };
+  }
+
+  function easeInOut(k) {
+    return k < 0.5 ? 4 * k * k * k : 1 - Math.pow(-2 * k + 2, 3) / 2;
+  }
+
+  function arcFor(a, b) {
+    var dx = b.x - a.x;
+    var dy = b.y - a.y;
+    var dist = Math.hypot(dx, dy);
+    var lift = Math.min(150, 36 + dist * 0.28);
+    return {
+      c: { x: a.x + dx * 0.5 - dy * 0.12, y: Math.min(a.y, b.y) - lift },
+      dist: dist
+    };
+  }
+
+  function spawn(cls) {
+    if (!fx || typeof document.createElement !== "function") return null;
+    var node = document.createElement("i");
+    node.className = cls;
+    if (typeof node.setAttribute === "function") node.setAttribute("aria-hidden", "true");
+    if (typeof fx.appendChild === "function") fx.appendChild(node);
+    return node;
+  }
+
+  function gone(node, animation) {
+    if (!animation) {
+      removeNode(node);
+      return;
+    }
+    var cleanup = function () { removeNode(node); };
+    animation.onfinish = cleanup;
+    animation.oncancel = cleanup;
+  }
+
+  function revealAllHiddenBees() {
+    hiddenTargets.forEach(function (el) {
+      if (el && el.style) el.style.visibility = "";
+    });
+    hiddenTargets.clear();
+    var nodes = queryAll(BEE_SELECTOR);
+    for (var i = 0; i < nodes.length; i++) {
+      if (nodes[i] && nodes[i].style && nodes[i].style.visibility === "hidden") {
+        nodes[i].style.visibility = "";
+      }
+    }
+  }
+
+  function finishAll() {
+    timers.forEach(function (id) {
+      clearTimeoutRaw(id);
+    });
+    timers.clear();
+
+    var active = [];
+    flights.forEach(function (f) {
+      active.push(f);
+    });
+    flights.clear();
+    for (var i = 0; i < active.length; i++) {
+      try {
+        active[i].finish();
+      } catch (_err) {}
+    }
+
+    if (fx) {
+      while (fx.firstChild) {
+        removeNode(fx.firstChild);
+      }
+      var leftovers = queryAll("#fx > *");
+      for (var j = 0; j < leftovers.length; j++) {
+        removeNode(leftovers[j]);
+      }
+    }
+
+    revealAllHiddenBees();
+  }
+
+  function trail(a, c, b, duration) {
+    var n = Math.min(34, Math.floor(Math.hypot(b.x - a.x, b.y - a.y) / 13));
+    for (var i = 2; i < n - 1; i++) {
+      var k = i / n;
+      var p = quad(a, c, b, easeInOut(k));
+      var dot = spawn("dot");
+      if (!dot) break;
+      if (dot.style) dot.style.transform = "translate(" + p.x + "px," + p.y + "px)";
+      gone(
+        dot,
+        safeAnimate(
+          dot,
+          [{ opacity: 0 }, { opacity: 0.85, offset: 0.04 }, { opacity: 0 }],
+          { duration: 760, delay: k * duration, fill: "backwards", easing: "ease-in" }
+        )
+      );
+    }
+  }
+
+  function land(el) {
+    if (!el || !canPlay(el)) return;
+    safeAnimate(
+      el,
+      [
+        { transform: "translateY(-2px) scale(1.12, 0.86)" },
+        { transform: "scale(0.95, 1.06)", offset: 0.55 },
+        { transform: "none" }
+      ],
+      { duration: 340, easing: "ease-out" }
+    );
+  }
+
+  function hop(el, height) {
+    if (!el || !canPlay(el)) return;
+    var h = typeof height === "number" && height > 0 ? height : 10;
+    safeAnimate(
+      el,
+      [
+        { transform: "none", easing: "cubic-bezier(.2,.7,.4,1)" },
+        { transform: "translateY(-" + h + "px)", easing: "cubic-bezier(.6,0,.8,.4)" },
+        { transform: "none" }
+      ],
+      { duration: 300 }
+    );
+  }
+
+  function waggle(el, delay) {
+    if (!el || !canPlay(el)) return;
+    safeAnimate(
+      el,
+      [
+        { transform: "none" },
+        { transform: "translateY(-4px) rotate(-12deg)" },
+        { transform: "translateY(-4px) rotate(12deg)" },
+        { transform: "translateY(-2px) rotate(-8deg)" },
+        { transform: "none" }
+      ],
+      { duration: 560, delay: delay || 0, easing: "ease-in-out" }
+    );
+  }
+
+  function sparks(el) {
+    if (!el || !canPlay(el)) return;
+    var c = centerOf(el);
+    if (!c) return;
+    for (var i = 0; i < 6; i++) {
+      var angle = -Math.PI / 2 + (i - 2.5) * 0.42;
+      var deg = (angle * 180) / Math.PI;
+      var s = spawn("spark");
+      if (!s) break;
+      gone(
+        s,
+        safeAnimate(
+          s,
+          [
+            {
+              transform:
+                "translate(" +
+                (c.x + Math.cos(angle) * 10) +
+                "px," +
+                (c.y - 4 + Math.sin(angle) * 10) +
+                "px) rotate(" +
+                deg +
+                "deg) scaleX(.4)",
+              opacity: 1
+            },
+            {
+              transform:
+                "translate(" +
+                (c.x + Math.cos(angle) * 28) +
+                "px," +
+                (c.y - 4 + Math.sin(angle) * 28) +
+                "px) rotate(" +
+                deg +
+                "deg)",
+              opacity: 0
+            }
+          ],
+          { duration: 480, easing: "cubic-bezier(.1,.8,.3,1)" }
+        )
+      );
+    }
+  }
+
+  function pollenBurst(c) {
+    if (!c || !motionAllowed()) return;
+    for (var i = 0; i < 7; i++) {
+      var g = spawn("grain");
+      if (!g) break;
+      var x = c.x + rnd(-26, 26);
+      var y = c.y + rnd(-26, -8);
+      gone(
+        g,
+        safeAnimate(
+          g,
+          [
+            { transform: "translate(" + c.x + "px," + c.y + "px) scale(.6)", opacity: 1 },
+            { transform: "translate(" + x + "px," + y + "px) scale(1)", opacity: 1, offset: 0.4 },
+            { transform: "translate(" + x + "px," + (y + 22) + "px) scale(.8)", opacity: 0 }
+          ],
+          { duration: rnd(560, 760), easing: "cubic-bezier(.2,.7,.4,1)" }
+        )
+      );
+    }
+  }
+
+  function flyBee(name, from, toEl, to) {
+    if (!toEl || !from || !to || !fx || !canPlay(toEl)) {
+      if (toEl && toEl.style) toEl.style.visibility = "";
+      hiddenTargets.delete(toEl);
       return;
     }
 
-    var dist = Math.hypot(target.x - rec.x, target.y - rec.y);
-    var fromPt = dist > 18
-      ? { x: rec.x, y: rec.y }
-      : { x: Math.max(8, target.x - 32), y: Math.max(8, target.y - 24) };
-    flyBeeTo(rec, target.x, target.y, fromPt);
+    var arc = arcFor(from, to);
+    var duration = Math.min(950, 460 + arc.dist * 0.4);
+    var ghost = tpl(".bee");
+    if (!ghost && typeof document.createElement === "function") {
+      ghost = document.createElement("span");
+      ghost.className = "bee";
+    }
+    if (!ghost) {
+      if (toEl.style) toEl.style.visibility = "";
+      hiddenTargets.delete(toEl);
+      return;
+    }
+
+    var palette = paletteFor(name, toEl);
+    var left = to.x < from.x;
+    ghost.className = "bee bee-p" + palette + (left ? " face-left" : "");
+    setDataState(ghost, "flying");
+    if (typeof ghost.setAttribute === "function") ghost.setAttribute("aria-hidden", "true");
+
+    var toW = typeof to.w === "number" && to.w > 0 ? to.w : 34;
+    var toH = typeof to.h === "number" && to.h > 0 ? to.h : 26;
+    var fromW = typeof from.w === "number" && from.w > 0 ? from.w : toW;
+    if (ghost.style && typeof ghost.style.setProperty === "function") {
+      ghost.style.setProperty("--bee-size", toW + "px");
+    }
+    if (typeof fx.appendChild === "function") fx.appendChild(ghost);
+
+    var startScale = fromW / toW;
+    var frames = [];
+    for (var i = 0; i <= 30; i++) {
+      var k = i / 30;
+      var p = quad(from, arc.c, to, easeInOut(k));
+      var tilt = (left ? 1 : -1) * 12 * Math.sin(Math.PI * k) * (k < 0.5 ? 1 : -0.6);
+      var scale = startScale + (1 - startScale) * k;
+      frames.push({
+        transform:
+          "translate(" +
+          (p.x - toW / 2) +
+          "px," +
+          (p.y - toH / 2) +
+          "px) rotate(" +
+          tilt +
+          "deg) scale(" +
+          scale +
+          ")"
+      });
+    }
+
+    if (toEl.style) toEl.style.visibility = "hidden";
+    hiddenTargets.add(toEl);
+
+    var animation = safeAnimate(ghost, frames, { duration: duration, easing: "linear", fill: "forwards" });
+    if (!animation) {
+      removeNode(ghost);
+      if (toEl.style) toEl.style.visibility = "";
+      hiddenTargets.delete(toEl);
+      return;
+    }
+
+    trail(from, arc.c, to, duration);
+
+    var settled = false;
+    function settle(shouldLand) {
+      if (settled) return;
+      settled = true;
+      flights.delete(flight);
+      removeNode(ghost);
+      if (toEl.style) toEl.style.visibility = "";
+      hiddenTargets.delete(toEl);
+      if (shouldLand) land(toEl);
+    }
+
+    var flight = {
+      finish: function () {
+        if (animation.playState !== "finished" && typeof animation.finish === "function") {
+          try { animation.finish(); } catch (_err) {}
+        }
+        settle(false);
+      }
+    };
+    flights.add(flight);
+    animation.onfinish = function () { settle(true); };
+    animation.oncancel = function () { settle(false); };
+  }
+
+  function flyThing(cls, from, toEl, after) {
+    var activeThings = 0;
+    flights.forEach(function (f) {
+      if (f.thing) activeThings++;
+    });
+    if (!toEl || !from || activeThings >= 4 || !canPlay(toEl)) {
+      if (after) after(false);
+      return;
+    }
+    var to = centerOf(toEl);
+    if (!to) {
+      if (after) after(false);
+      return;
+    }
+    var arc = arcFor(from, to);
+    var duration = Math.min(900, 420 + arc.dist * 0.35);
+    var node = spawn(cls);
+    if (!node) {
+      if (after) after(false);
+      return;
+    }
+    var frames = [];
+    for (var i = 0; i <= 24; i++) {
+      var k = i / 24;
+      var p = quad(from, arc.c, to, easeInOut(k));
+      var spin = cls === "paper" ? Math.sin(k * Math.PI * 2) * 18 : 0;
+      frames.push({
+        transform:
+          "translate(" +
+          p.x +
+          "px," +
+          p.y +
+          "px) rotate(" +
+          spin +
+          "deg) scale(" +
+          (1 - 0.35 * k * k) +
+          ")",
+        opacity: k > 0.92 ? 0.4 : 1
+      });
+    }
+    var animation = safeAnimate(node, frames, { duration: duration, easing: "linear", fill: "forwards" });
+    if (!animation) {
+      removeNode(node);
+      if (after) after(false);
+      return;
+    }
+
+    var settled = false;
+    function settle(arrived) {
+      if (settled) return;
+      settled = true;
+      flights.delete(flight);
+      removeNode(node);
+      if (after) after(arrived);
+    }
+
+    var flight = {
+      thing: true,
+      finish: function () {
+        if (animation.playState !== "finished" && typeof animation.finish === "function") {
+          try { animation.finish(); } catch (_err) {}
+        }
+        settle(false);
+      }
+    };
+    flights.add(flight);
+    animation.onfinish = function () { settle(true); };
+    animation.oncancel = function () { settle(false); };
+  }
+
+  function confetti(count) {
+    var wall = rectOf(queryOne(".wall"));
+    if (!wall || wall.width <= 0) return;
+    var shelfRect = rectOf(getById("shelf") || queryOne(".shelf"));
+    var floor = shelfRect ? shelfRect.top + 30 : wall.bottom + 30;
+    if (floor < 40) return;
+    var maxX = Math.max(wall.left + 8, wall.right - 8);
+    for (var i = 0; i < count; i++) {
+      var c = spawn("scrap p" + (1 + (i % 5)));
+      if (!c) break;
+      var x = rnd(wall.left + 8, maxX);
+      var x2 = x + rnd(-40, 40);
+      var y = rnd(Math.max(40, floor - 120), floor);
+      var spin = "rotate3d(1,.4,.6,";
+      gone(
+        c,
+        safeAnimate(
+          c,
+          [
+            { transform: "translate(" + x + "px,-20px) " + spin + "0deg)", opacity: 1 },
+            { transform: "translate(" + x2 + "px," + y + "px) " + spin + rnd(500, 1300) + "deg)", opacity: 1, offset: 0.85 },
+            { transform: "translate(" + x2 + "px," + y + "px) " + spin + "1300deg)", opacity: 0 }
+          ],
+          { duration: rnd(1500, 2600), delay: rnd(0, 500), fill: "backwards", easing: "cubic-bezier(.3,.3,.6,1)" }
+        )
+      );
+    }
+  }
+
+  function runCelebration() {
+    if (!motionAllowed()) return;
+    var homeBees = queryAll(".perch-slot .bee");
+    for (var i = 0; i < homeBees.length; i++) {
+      (function (bee, idx) {
+        if (!canPlay(bee)) return;
+        var before = bee.dataset && bee.dataset.state ? bee.dataset.state : "resting";
+        var frames = [];
+        for (var k = 0; k <= 32; k++) {
+          var p = k / 32;
+          var lift = 20 * Math.sin(Math.PI * p);
+          frames.push({
+            transform:
+              "translate(" +
+              12 * Math.sin(4 * Math.PI * p) +
+              "px," +
+              (-lift - 6 * Math.sin(8 * Math.PI * p) * Math.sin(Math.PI * p)) +
+              "px) rotate(" +
+              14 * Math.cos(4 * Math.PI * p) * Math.sin(Math.PI * p) +
+              "deg)"
+          });
+        }
+        setDataState(bee, "flying");
+        var dance = safeAnimate(bee, frames, { duration: 1800, delay: idx * 90, easing: "linear" });
+        if (!dance) {
+          setDataState(bee, before);
+          return;
+        }
+        var ended = false;
+        function done() {
+          if (ended) return;
+          ended = true;
+          flights.delete(flight);
+          setDataState(bee, before);
+        }
+        var flight = {
+          finish: function () {
+            if (dance.playState !== "finished" && typeof dance.finish === "function") {
+              try { dance.finish(); } catch (_err) {}
+            }
+            done();
+          }
+        };
+        flights.add(flight);
+        dance.onfinish = done;
+        dance.oncancel = done;
+      })(homeBees[i], i);
+    }
+    confetti(64);
+  }
+
+  function hideBeeCard(force) {
+    if (!hoverCard && !hoverBee) return;
+    if (!force && !hoverCard) return;
+    removeNode(hoverCard);
+    hoverCard = null;
+    hoverBee = null;
+  }
+
+  function statusLineFor(agent, status) {
+    var st = status && status.state ? status.state : "resting";
+    var taskId = status && status.taskId ? status.taskId : "";
+    if (st === "working") return formatString(str("bee_working", "Working on {id}"), { id: taskId });
+    if (st === "claimed") return formatString(str("bee_claimed", "Claimed {id}"), { id: taskId });
+    if (st === "review") return formatString(str("bee_reviewing", "Reviewing {id}"), { id: taskId });
+    if (st === "blocked") return formatString(str("bee_blocked", "Blocked on {id}"), { id: taskId });
+    if (st === "offline") return formatString(str("bee_offline", "Seen {m} min ago"), { m: Math.max(1, seenMinutesFor(agent, status)) });
+    return str("bee_resting", "Resting");
+  }
+
+  function showBeeCard(bee) {
+    hideBeeCard(true);
+    if (!bee || !bee.parentNode || typeof bee.parentNode.appendChild !== "function") return;
+    var name = bee.dataset ? bee.dataset.bee : "";
+    if (!name) return;
+
+    var agent = agentOf(name);
+    var status = statusOf(name) || {
+      state: bee.dataset && bee.dataset.state ? bee.dataset.state : "resting",
+      taskId: null,
+      taskTitle: null
+    };
+    var task = status.taskId ? taskOf(status.taskId) : null;
+    var taskTitle = status.taskTitle || (task && task.title) || "";
+    var roleText = (agent && agent.role) || status.role || "";
+    var statusText = statusLineFor(agent, status) + (taskTitle ? " \u2014 " + taskTitle : "");
+    var seenMins = seenMinutesFor(agent, status);
+    var seenText = seenMins > 0
+      ? formatString(str("bee_offline", "Seen {m} min ago"), { m: seenMins })
+      : str("bee_seen_now", "Active just now");
+    var cleanName = name.replace(/^@+/, "");
+    var hintText = formatString(
+      str("bee_card_hint", "Click to show only {name}\u2019s tasks"),
+      { name: cleanName }
+    );
+
+    var card = document.createElement("span");
+    card.className = "bee-card";
+    if (typeof card.setAttribute === "function") card.setAttribute("aria-hidden", "true");
+
+    var nameEl = document.createElement("b");
+    nameEl.textContent = displayHandle(name);
+    card.appendChild(nameEl);
+    if (roleText && typeof document.createTextNode === "function") {
+      card.appendChild(document.createTextNode(" \u00b7 " + roleText));
+    }
+
+    var stateEl = document.createElement("span");
+    stateEl.className = status.state === "blocked" ? "s bad" : "s";
+    stateEl.textContent = statusText;
+    card.appendChild(stateEl);
+
+    var metaEl = document.createElement("span");
+    metaEl.className = "m";
+    metaEl.textContent = seenText + " \u00b7 " + hintText;
+    card.appendChild(metaEl);
+
+    bee.parentNode.appendChild(card);
+    var rect = rectOf(card);
+    if (rect) {
+      if (rect.top < 8) addClass(card, "below");
+      if (rect.left < 8) addClass(card, "left");
+    }
+    hoverBee = bee;
+    hoverCard = card;
+  }
+
+  function dizzy(bee) {
+    if (!bee || !canPlay(bee)) return;
+    var c = centerOf(bee);
+    if (!c) return;
+    for (var i = 0; i < 3; i++) {
+      var d = spawn("grain");
+      if (!d) break;
+      var frames = [];
+      for (var k = 0; k <= 20; k++) {
+        var a = (k / 20) * Math.PI * 4 + i * ((Math.PI * 2) / 3);
+        frames.push({
+          transform:
+            "translate(" +
+            (c.x + Math.cos(a) * 12) +
+            "px," +
+            (c.y - c.h * 0.6 + Math.sin(a) * 4) +
+            "px) scale(.6)",
+          opacity: k > 16 ? 0 : 1
+        });
+      }
+      gone(d, safeAnimate(d, frames, { duration: 900, easing: "linear" }));
+    }
+  }
+
+  function flingBack(bee, h, done) {
+    var speed = Math.hypot(h.vx, h.vy);
+    var dist = Math.hypot(h.x, h.y);
+    var lift = 30 + Math.min(70, dist * 0.25 + speed * 20);
+    var spin = speed > 1.2 ? (h.vx >= 0 ? 360 : -360) : 0;
+    if (bee.style) bee.style.transform = "";
+    var back = safeAnimate(
+      bee,
+      [
+        { transform: "translate(" + h.x + "px," + h.y + "px) scale(1.12)" },
+        {
+          transform:
+            "translate(" +
+            (h.x * 0.45 + h.vx * 40) +
+            "px," +
+            (h.y * 0.45 - lift) +
+            "px) rotate(" +
+            spin * 0.6 +
+            "deg) scale(1.06)",
+          offset: 0.45
+        },
+        { transform: "translate(0px,3px) rotate(" + spin + "deg) scale(1.08,.9)", offset: 0.86 },
+        { transform: "rotate(" + spin + "deg)" }
+      ],
+      { duration: Math.min(820, 480 + dist * 0.35), easing: "cubic-bezier(.3,.6,.3,1)" }
+    );
+    if (!back) {
+      if (spin) dizzy(bee);
+      done();
+      return;
+    }
+    var ended = false;
+    function finishFling(playDizzy) {
+      if (ended) return;
+      ended = true;
+      flights.delete(flight);
+      if (playDizzy && spin) dizzy(bee);
+      done();
+    }
+    var flight = {
+      finish: function () {
+        if (back.playState !== "finished" && typeof back.finish === "function") {
+          try { back.finish(); } catch (_err) {}
+        }
+        finishFling(false);
+      }
+    };
+    flights.add(flight);
+    back.onfinish = function () { finishFling(true); };
+    back.oncancel = function () { finishFling(false); };
+  }
+
+  function handleSwarmSync(detail) {
+    if (Array.isArray(detail.agents)) latestAgents = detail.agents;
+    if (Array.isArray(detail.tasks)) latestTasks = detail.tasks;
+    latestStatuses = normalizeStatuses(detail.statuses, latestAgents, latestTasks);
+    rebuildPalettes(latestAgents, latestStatuses);
+    hideBeeCard(false);
+
+    if (!motionAllowed()) {
+      revealAllHiddenBees();
+      return;
+    }
+
+    var movers = Array.isArray(detail.movers) ? detail.movers : [];
+    var fromCenters = detail.fromCenters || null;
+    var targetCenters = detail.targetCenters || null;
+    if (movers.length === 0) return;
+
+    var bees = liveBees();
+    for (var i = 0; i < movers.length; i++) {
+      var name = movers[i];
+      var toEl = findLiveBee(name, bees);
+      var fromPt = fromCenters ? fromCenters[name] : null;
+      var toPt = targetCenters ? targetCenters[name] : null;
+      if (!toEl || !fromPt || !toPt || !canPlay(toEl)) {
+        if (toEl && toEl.style) toEl.style.visibility = "";
+        hiddenTargets.delete(toEl);
+        continue;
+      }
+      if (toEl.style) toEl.style.visibility = "hidden";
+      hiddenTargets.add(toEl);
+      (function (agentName, startPt, targetEl, endPt, delayMs) {
+        if (delayMs === 0) {
+          flyBee(agentName, startPt, targetEl, endPt);
+        } else {
+          scheduleTimer(function () {
+            flyBee(agentName, startPt, targetEl, endPt);
+          }, delayMs);
+        }
+      })(name, fromPt, toEl, toPt, i * 80);
+    }
   }
 
   function handleTaskMoved(detail) {
-    var taskId = detail && detail.taskId ? String(detail.taskId) : "";
-    var toStatus = detail && detail.toStatus ? String(detail.toStatus) : "";
-    var assignee = detail && detail.assignee ? String(detail.assignee) : "";
-    var rec = findBee(assignee) || findBeeByTask(taskId);
-    if (!rec || !canAnimate() || rec.dragging) return;
-
-    var now = Date.now();
-    if (now - rec.lastMoveCueAt < 350) return;
-    rec.lastMoveCueAt = now;
-
-    var card = queryCardById(taskId);
-    if (card && toStatus !== "done") {
-      var cardBox = boxOf(card);
-      if (cardBox && (cardBox.width > 0 || cardBox.height > 0)) {
-        var vw = window.innerWidth || 1200;
-        var vh = window.innerHeight || 800;
-        var tx = Math.round(clamp(cardBox.right - BEE_W - 6, 8, Math.max(8, vw - BEE_W - 8)));
-        var ty = Math.round(clamp(cardBox.top - 10, 8, Math.max(8, vh - BEE_H - 8)));
-        if (Math.hypot(tx - rec.x, ty - rec.y) > 18) {
-          flyBeeTo(rec, tx, ty, null);
-        }
-      }
-    }
-
-    if (toStatus === "blocked") {
-      bumpBlocked(rec);
-    } else if (toStatus === "done") {
-      hopBuzz(rec);
-    }
-  }
-
-  function pointForSource(handle) {
-    var bee = findBee(handle);
-    if (bee && !bee.hidden) {
-      return { x: bee.x + BEE_W * 0.5, y: bee.y + BEE_H * 0.5 };
-    }
-    var form = typeof document.getElementById === "function" ? document.getElementById("msgForm") : null;
-    var formBox = boxOf(form);
-    if (formBox && (formBox.width > 0 || formBox.height > 0)) {
-      return { x: formBox.left + formBox.width * 0.5, y: formBox.top + formBox.height * 0.5 };
-    }
-    var perch = typeof document.querySelector === "function" ? document.querySelector(".perch-wrap") : null;
-    var perchBox = boxOf(perch);
-    if (perchBox && (perchBox.width > 0 || perchBox.height > 0)) {
-      return { x: perchBox.left + perchBox.width * 0.5, y: perchBox.top + perchBox.height * 0.5 };
-    }
-    return { x: 140, y: 90 };
-  }
-
-  function pointForTarget(handle) {
-    var bee = findBee(handle);
-    if (bee && !bee.hidden) {
-      return { x: bee.x + BEE_W * 0.5, y: bee.y + BEE_H * 0.5 };
-    }
-    var head = typeof document.querySelector === "function" ? document.querySelector(".sidebar-head") : null;
-    var headBox = boxOf(head);
-    if (headBox && (headBox.width > 0 || headBox.height > 0)) {
-      return { x: headBox.left + headBox.width * 0.5, y: headBox.top + headBox.height * 0.5 };
-    }
-    return { x: Math.max(120, (window.innerWidth || 1200) - 180), y: 120 };
-  }
-
-  function spawnPollenArc(x0, y0, x1, y1, durationMs, delayMs) {
-    if (activePollen >= MAX_POLLEN || !canAnimate()) return;
-    var pollen = tpl(".play-pollen");
-    if (!pollen) return;
-    var mx = (x0 + x1) * 0.5;
-    var my = Math.min(y0, y1) - 36;
-    activePollen++;
-    fx.appendChild(pollen);
-    var anim = safeAnimate(
-      pollen,
-      [
-        { transform: "translate3d(" + Math.round(x0 - 3.5) + "px," + Math.round(y0 - 3.5) + "px,0) scale(0.8)", opacity: 0.95 },
-        { transform: "translate3d(" + Math.round(mx - 3.5) + "px," + Math.round(my - 3.5) + "px,0) scale(1.15)", opacity: 1, offset: 0.5 },
-        { transform: "translate3d(" + Math.round(x1 - 3.5) + "px," + Math.round(y1 - 3.5) + "px,0) scale(0.6)", opacity: 0 }
-      ],
-      { duration: durationMs, delay: delayMs || 0, easing: "cubic-bezier(0.2, 0, 0, 1)", fill: "backwards" }
-    );
-    var cleanup = function () {
-      activePollen = Math.max(0, activePollen - 1);
-      removeNode(pollen);
-    };
-    if (anim) {
-      anim.onfinish = cleanup;
-      anim.oncancel = cleanup;
-    } else {
-      cleanup();
+    if (!motionAllowed()) return;
+    if (detail.toStatus === "blocked" && detail.assignee) {
+      var assignee = String(detail.assignee);
+      scheduleTimer(function () {
+        sparks(findLiveBee(assignee));
+      }, 320);
+    } else if (detail.toStatus === "done" && detail.fromCenter) {
+      pollenBurst(detail.fromCenter);
     }
   }
 
   function handleMessageSent(detail) {
-    if (!canAnimate()) return;
-    var from = detail && detail.from ? String(detail.from) : "";
-    var to = detail && detail.to ? String(detail.to) : "";
-    var src = pointForSource(from);
+    if (!motionAllowed()) return;
+    var from = detail.from ? String(detail.from) : "";
+    var to = detail.to ? String(detail.to) : "";
+    var bees = liveBees();
 
     if (!to || to === "@all") {
-      var now = Date.now();
-      if (now - lastWaggleAt >= 500) {
-        lastWaggleAt = now;
-        waggleSwarm(45);
+      var fromNorm = normalizeHandle(from);
+      var names = Object.keys(bees);
+      var idx = 0;
+      for (var i = 0; i < names.length; i++) {
+        if (normalizeHandle(names[i]) === fromNorm) continue;
+        waggle(bees[names[i]], idx * 60);
+        idx++;
       }
-      spawnPollenArc(src.x, src.y, src.x - 36, src.y - 20, 420, 0);
-      spawnPollenArc(src.x, src.y, src.x + 36, src.y - 22, 420, 60);
       return;
     }
 
-    var dst = pointForTarget(to);
-    spawnPollenArc(src.x, src.y, dst.x, dst.y, 380, 0);
+    var targetEl = findLiveBee(to, bees);
+    var isHuman = normalizeHandle(from) === "human";
+    var sourceEl = isHuman ? getById("sendBtn") : findLiveBee(from, bees);
+    if (!targetEl || !sourceEl || !canPlay(sourceEl)) return;
+    var sourceCenter = centerOf(sourceEl);
+    if (!sourceCenter) return;
+    flyThing(isHuman ? "paper" : "grain", sourceCenter, targetEl, function (arrived) {
+      if (arrived) hop(targetEl, 7);
+    });
   }
 
-  function celebrateBoard(boardId, taskCount) {
-    if (!boardId || !taskCount || taskCount < 1 || !canAnimate()) return;
+  function handleBoardCompleted(detail) {
+    if (!motionAllowed()) return;
+    if (typeof detail.taskCount === "number" && detail.taskCount < 1) return;
+    var boardKey = detail.boardId ? String(detail.boardId) : "__default__";
     var now = Date.now();
-    if (celebratedBoards[boardId] && now - celebratedBoards[boardId] < 300000) return;
-    celebratedBoards[boardId] = now;
-
-    waggleSwarm(55);
-
-    var wall = typeof document.querySelector === "function" ? document.querySelector(".wall-band") : null;
-    var rect = boxOf(wall);
-    if (!rect) return;
-
-    var count = 24;
-    for (var i = 0; i < count; i++) {
-      var grain = tpl(".play-confetti");
-      if (!grain) break;
-      addClass(grain, "c" + (1 + (i % 4)));
-      var x = rect.left + 20 + Math.random() * Math.max(40, rect.width - 40);
-      var drift = (Math.random() - 0.5) * 72;
-      var yStart = Math.max(0, rect.bottom - 18);
-      var yEnd = yStart + 64 + Math.random() * 82;
-      var dur = 1400 + Math.random() * 700;
-      fx.appendChild(grain);
-      (function (node, sx, dx, sy, ey, durationMs, delayMs) {
-        var anim = safeAnimate(
-          node,
-          [
-            { transform: "translate3d(" + Math.round(sx) + "px," + Math.round(sy) + "px,0) scale(1)", opacity: 0.95 },
-            { transform: "translate3d(" + Math.round(sx + dx) + "px," + Math.round(ey) + "px,0) scale(0.55)", opacity: 0 }
-          ],
-          { duration: durationMs, delay: delayMs, easing: "cubic-bezier(0.2, 0.5, 0.4, 1)", fill: "backwards" }
-        );
-        var done = function () { removeNode(node); };
-        if (anim) {
-          anim.onfinish = done;
-          anim.oncancel = done;
-        } else {
-          done();
-        }
-      })(grain, x, drift, yStart, yEnd, dur, i * 18);
+    if (!detail.force && lastPartyByBoard[boardKey] && now - lastPartyByBoard[boardKey] < 300000) {
+      return;
     }
+    lastPartyByBoard[boardKey] = now;
+    scheduleTimer(runCelebration, 1000);
   }
 
-  function animateThemeToggle(detail) {
+  function handleThemeToggle(detail) {
     var apply = detail && typeof detail.apply === "function" ? detail.apply : null;
     if (!apply) return;
-    if (themeTransitioning) return;
-    if (!canAnimate() || typeof document.startViewTransition !== "function") {
+    if (typeof document.startViewTransition !== "function" || !motionAllowed() || themeTransitioning) {
       apply();
       return;
     }
     themeTransitioning = true;
-    var x = typeof detail.x === "number" ? detail.x : (window.innerWidth || 1200) * 0.85;
+    var vw = viewportWidth();
+    var vh = viewportHeight();
+    var x = typeof detail.x === "number" ? detail.x : vw * 0.85;
     var y = typeof detail.y === "number" ? detail.y : 24;
-    var radius = Math.hypot(
-      Math.max(x, (window.innerWidth || 1200) - x),
-      Math.max(y, (window.innerHeight || 800) - y)
-    );
+    var radius = Math.hypot(Math.max(x, vw - x), Math.max(y, vh - y));
     var vt;
     try {
       vt = document.startViewTransition(function () { apply(); });
@@ -1003,54 +1170,148 @@ export const PLAY_CLIENT = String.raw`
       apply();
       return;
     }
-    vt.ready.then(
-      function () {
-        safeAnimate(
-          root,
-          {
-            clipPath: [
-              "circle(0px at " + x + "px " + y + "px)",
-              "circle(" + radius + "px at " + x + "px " + y + "px)"
-            ]
-          },
-          { duration: 420, easing: "cubic-bezier(0.2, 0, 0, 1)", pseudoElement: "::view-transition-new(root)" }
-        );
-      },
-      function () {}
-    );
-    Promise.resolve(vt.finished).then(
-      function () { themeTransitioning = false; },
-      function () { themeTransitioning = false; }
-    );
+    if (vt && vt.ready && typeof vt.ready.then === "function") {
+      vt.ready.then(
+        function () {
+          safeAnimate(
+            root,
+            {
+              clipPath: [
+                "circle(0px at " + x + "px " + y + "px)",
+                "circle(" + radius + "px at " + x + "px " + y + "px)"
+              ]
+            },
+            { duration: 420, easing: "cubic-bezier(0.2, 0, 0, 1)", pseudoElement: "::view-transition-new(root)" }
+          );
+        },
+        function () {}
+      );
+    }
+    var clearThemeLock = function () { themeTransitioning = false; };
+    if (vt && vt.finished && typeof vt.finished.then === "function") {
+      vt.finished.then(clearThemeLock, clearThemeLock);
+    } else {
+      clearThemeLock();
+    }
   }
+
+  on(document, "scroll", function (e) {
+    if (nowMs() < quietUntil) return;
+    var target = e ? e.target : null;
+    if (target && (target.nodeType === undefined || target.nodeType === 1) && target.id && IGNORED_SCROLL_IDS[target.id]) {
+      return;
+    }
+    finishAll();
+  }, { capture: true, passive: true });
+
+  on(win, "resize", finishAll);
+
+  on(document, "visibilitychange", function () {
+    if (document.hidden) finishAll();
+  });
+
+  on(document, "pointerover", function (e) {
+    if (!finePointer.matches || dragging) return;
+    var target = e ? e.target : null;
+    var bee = target && typeof target.closest === "function" ? target.closest(BEE_SELECTOR) : null;
+    if (bee && bee !== hoverBee) showBeeCard(bee);
+  });
+
+  on(document, "pointerout", function (e) {
+    if (!hoverBee) return;
+    var related = e ? e.relatedTarget : null;
+    if (related && typeof hoverBee.contains === "function" && hoverBee.contains(related)) return;
+    hideBeeCard(false);
+  });
+
+  on(document, "pointerdown", function (e) {
+    var target = e ? e.target : null;
+    var bee = target && typeof target.closest === "function" ? target.closest(BEE_SELECTOR) : null;
+    if (!bee) return;
+    if ((typeof e.button === "number" && e.button !== 0) || e.pointerType === "touch" || !motionAllowed()) {
+      return;
+    }
+    var x0 = e.clientX;
+    var y0 = e.clientY;
+    var h = { moving: false, x: 0, y: 0, vx: 0, vy: 0, t: nowMs(), before: "" };
+    var card = typeof bee.closest === "function" ? bee.closest(".card") : null;
+
+    function move(m) {
+      var x = m.clientX - x0;
+      var y = m.clientY - y0;
+      if (!h.moving && Math.hypot(x, y) < 8) return;
+      if (!h.moving) {
+        h.moving = true;
+        dragging = true;
+        h.before = bee.dataset && bee.dataset.state ? bee.dataset.state : "resting";
+        setDataState(bee, "dragged");
+        addClass(bee, "held");
+        if (card) addClass(card, "lifting");
+        addClass(root, "holding");
+        hideBeeCard(true);
+      }
+      var now = nowMs();
+      var dt = Math.max(1, now - h.t);
+      h.vx = (x - h.x) / dt;
+      h.vy = (y - h.y) / dt;
+      h.x = x;
+      h.y = y;
+      h.t = now;
+      var tilt = Math.max(-28, Math.min(28, h.vx * 18));
+      if (bee.style) {
+        bee.style.transform = "translate(" + x + "px," + y + "px) rotate(" + tilt + "deg) scale(1.12)";
+      }
+    }
+
+    function drop() {
+      off(win, "pointermove", move);
+      off(win, "pointerup", drop);
+      off(win, "pointercancel", drop);
+      if (!h.moving) return;
+
+      var swallow = function (c) {
+        if (c && typeof c.stopImmediatePropagation === "function") c.stopImmediatePropagation();
+        if (c && typeof c.preventDefault === "function") c.preventDefault();
+      };
+      on(win, "click", swallow, true);
+      setTimeoutRaw(function () { off(win, "click", swallow, true); }, 0);
+
+      flingBack(bee, h, function () {
+        setDataState(bee, h.before);
+        removeClass(bee, "held");
+        if (card) removeClass(card, "lifting");
+        removeClass(root, "holding");
+        dragging = false;
+        dispatchDocumentEvent("swarm:drag-end");
+      });
+    }
+
+    on(win, "pointermove", move);
+    on(win, "pointerup", drop);
+    on(win, "pointercancel", drop);
+  });
 
   on(document, "swarm:play", function (ev) {
     var detail = ev && ev.detail;
     if (!detail || !detail.kind) return;
-    if (detail.kind === "swarm_sync") {
-      syncSwarm(detail);
-    } else if (detail.kind === "task_claimed") {
-      handleTaskClaimed(detail);
+    if (detail.kind === "finish_all") {
+      finishAll();
+      hideBeeCard(true);
+    } else if (detail.kind === "quiet_scroll") {
+      quietUntil = nowMs() + (typeof detail.ms === "number" && detail.ms > 0 ? detail.ms : 250);
+    } else if (detail.kind === "swarm_sync") {
+      handleSwarmSync(detail);
     } else if (detail.kind === "task_moved") {
       handleTaskMoved(detail);
     } else if (detail.kind === "message_sent") {
       handleMessageSent(detail);
     } else if (detail.kind === "board_completed") {
-      celebrateBoard(detail.boardId || "", Number(detail.taskCount || 0));
+      handleBoardCompleted(detail);
+    } else if (detail.kind === "bee_hop") {
+      hop(findLiveBee(detail.agentName), detail.height || 10);
     } else if (detail.kind === "theme_toggle") {
-      animateThemeToggle(detail);
+      handleThemeToggle(detail);
     }
   });
-
-  on(window, "resize", scheduleReanchor);
-  bindKanbanScroll();
-
-  if (bootSnapshot && Array.isArray(bootSnapshot.agents) && bootSnapshot.agents.length > 0) {
-    syncSwarm({
-      agents: bootSnapshot.agents,
-      tasks: Array.isArray(bootSnapshot.tasks) ? bootSnapshot.tasks : [],
-      activeAgent: ""
-    });
-  }
 })();
 `;
